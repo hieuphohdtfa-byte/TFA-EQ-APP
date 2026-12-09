@@ -60,13 +60,37 @@ def get_gas_sheet_rows(gas_data, sheet_name):
 def safe_float(val, default=0.0):
     if val is None or pd.isna(val):
         return default
-    s = str(val).strip().replace(",", ".")
+    s = str(val).strip()
     if s.lower() in ["", "nan", "none", "null", "-", "—"]:
         return default
-    m_num = re.search(r"[-+]?\d+(?:\.\d+)?", s)
+
+    # 1. Tự động nhận diện & khôi phục điểm bị Google Sheets đổi thành ngày (VD: 3.5 -> 2026-05-02T17:00:00.000Z)
+    if "T" in s and re.match(r"^\d{4}-\d{2}-\d{2}", s):
+        try:
+            dt = pd.to_datetime(s, utc=True) + pd.Timedelta(hours=7)
+            if 1 <= dt.day <= 4 and 1 <= dt.month <= 9:
+                return float(f"{dt.day}.{dt.month}")
+            return default
+        except Exception:
+            return default
+
+    # 2. Chặn trường hợp chuỗi ngày dạng dd/mm/2026 hoặc mm/dd/2026
+    m_date = re.match(r"^(\d{1,2})/(\d{1,2})/20\d{2}$", s)
+    if m_date:
+        d_p, m_p = int(m_date.group(1)), int(m_date.group(2))
+        if 1 <= d_p <= 4 and 1 <= m_p <= 9:
+            return float(f"{d_p}.{m_p}")
+        return default
+
+    # 3. Đọc số thập phân bình thường và chặn số năm (VD: 2025, 2026)
+    s_num = s.replace(",", ".")
+    m_num = re.search(r"[-+]?\d+(?:\.\d+)?", s_num)
     if m_num:
         try:
-            return float(m_num.group(0))
+            num = float(m_num.group(0))
+            if abs(num) > 100:
+                return default
+            return num
         except Exception:
             pass
     return default
