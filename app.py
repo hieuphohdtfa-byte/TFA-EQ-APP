@@ -983,7 +983,7 @@ def synthesize_daily_logs_report(
     return pd.DataFrame(synth_rows)
 
 DEFAULT_USERS_DF = pd.DataFrame([
-    {"username": "admin", "password": "admin123", "name": "Ban Giám Hiệu Tổng (Toàn Hệ Thống)", "role": "super_admin", "campus_code": "ALL", "campus": "Tất cả cơ sở", "class_name": "Tất cả", "status": "active"},
+    {"username": "admin", "password": "admin123", "name": "Phòng Chuyên Môn (Toàn Hệ Thống)", "role": "super_admin", "campus_code": "ALL", "campus": "Tất cả cơ sở", "class_name": "Tất cả", "status": "active"},
     {"username": "BGHHD", "password": "123456", "name": "BGH Cơ Sở Hà Đô", "role": "campus_admin", "campus_code": "HD", "campus": CAMPUS_MAP["HD"], "class_name": "Tất cả", "status": "active"},
     {"username": "BGHTTL", "password": "123456", "name": "BGH Cơ Sở Trần Thị Lý", "role": "campus_admin", "campus_code": "TTL", "campus": CAMPUS_MAP["TTL"], "class_name": "Tất cả", "status": "active"},
     {"username": "BGHDBM", "password": "123456", "name": "BGH Cơ Sở Dương Bạch Mai", "role": "campus_admin", "campus_code": "DBM", "campus": CAMPUS_MAP["DBM"], "class_name": "Tất cả", "status": "active"},
@@ -2189,7 +2189,7 @@ else:
     st.sidebar.markdown(f"### 👤 Người dùng: **{user_info['name']}**")
     
     if role == "super_admin":
-        st.sidebar.error("👑 **Vai trò:** Admin Tổng (Toàn Hệ Thống)")
+        st.sidebar.error("👑 **Vai trò:** Phòng Chuyên Môn Hệ Thống")
     elif role == "campus_admin":
         st.sidebar.warning(f"🏫 **Vai trò:** BGH - {user_info['campus']}")
     else:
@@ -2207,7 +2207,7 @@ else:
     # VAI TRÒ 1: ADMIN TỔNG (SUPER ADMIN)
     # =========================================================================
     if role == "super_admin":
-        main_menu = st.sidebar.radio("DANH MỤC SUPER ADMIN:", [
+        main_menu = st.sidebar.radio("DANH MỤC CHUYÊN MÔN HỆ THỐNG:", [
             "👑 1. Tạo & Quản lý Tài khoản BGH",
             "📊 2. Báo cáo EQ Toàn Hệ Thống",
             "📈 3. Bảng So Sánh & Xu Hướng EQ",
@@ -2478,7 +2478,7 @@ else:
 
             with tab2:
                 st.markdown("##### ⚡ Tự Động Gom Nhật Ký Cảm Xúc Hằng Ngày & Tổng Hợp Báo Cáo (1-Click)")
-                st.caption("Admin có thể chủ động xuất báo cáo ngay bất kỳ lúc nào từ dữ liệu Nhật ký ngày của trẻ (lọc đúng theo Cơ sở, Lớp, Năm học, Tháng, Giáo viên, Học sinh đã chọn ở trên).")
+                st.caption("Phòng chuyên môn có thể chủ động xuất báo cáo ngay bất kỳ lúc nào từ dữ liệu Nhật ký ngày của trẻ (lọc đúng theo Cơ sở, Lớp, Năm học, Tháng, Giáo viên, Học sinh đã chọn ở trên).")
 
                 df_synth = synthesize_daily_logs_report(
                     st.session_state.daily_logs_df,
