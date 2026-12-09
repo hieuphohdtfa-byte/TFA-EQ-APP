@@ -775,95 +775,188 @@ def get_row_value(row_dict, target_keys, default=''):
             return clean_r[clean_tk]
     return default
 
+def get_campus_code_from_name(campus_name):
+    if not campus_name or campus_name in ["Tất cả cơ sở", "ALL", ""]:
+        return "ALL"
+    for code, full_name in CAMPUS_MAP.items():
+        if clean_key(code) == clean_key(campus_name) or clean_key(remove_accents(full_name)) == clean_key(remove_accents(campus_name)):
+            return code
+    return "ALL"
+
+def get_teacher_keys_by_name(users_df, teacher_name):
+    """ Trả về (teacher_username, teacher_name) để lọc chuẩn giữa students_df (lưu username) và các bảng lưu họ tên """
+    if not teacher_name or teacher_name in ["Tất cả giáo viên", "ALL", ""]:
+        return "", ""
+    if users_df is not None and not users_df.empty:
+        u_col = "username" if "username" in users_df.columns else "Username"
+        n_col = "name" if "name" in users_df.columns else "Name"
+        if u_col in users_df.columns and n_col in users_df.columns:
+            m = users_df[users_df[n_col].apply(lambda v: is_teacher_match(v, teacher_name, teacher_name))]
+            if not m.empty:
+                return clean_str_val(m.iloc[0][u_col]), clean_str_val(m.iloc[0][n_col])
+    return teacher_name, teacher_name
+
 def is_campus_match(val_in_df, target_code, target_name):
-    if not val_in_df or str(val_in_df).strip() in ['', 'nan', 'none']:
+    if not target_code or target_code == "ALL":
+        if not target_name or target_name in ["Tất cả cơ sở", "ALL", ""]:
+            return True
+    v_str = clean_str_val(val_in_df)
+    if not v_str:
+        return False
+    v_clean = clean_key(remove_accents(v_str))
+    code_clean = clean_key(target_code) if target_code and target_code != "ALL" else ""
+    name_clean = clean_key(remove_accents(target_name)) if target_name and target_name != "Tất cả cơ sở" else ""
+
+    if code_clean and (v_clean == code_clean or f" {code_clean} " in f" {v_clean} "):
         return True
-    v_clean = clean_key(remove_accents(val_in_df))
-    code_clean = clean_key(target_code)
-    name_clean = clean_key(remove_accents(target_name))
-    
-    if v_clean == code_clean or v_clean == name_clean:
+    if name_clean and (v_clean == name_clean or (len(v_clean) > 3 and len(name_clean) > 3 and (v_clean in name_clean or name_clean in v_clean))):
         return True
-    if code_clean and len(code_clean) >= 2 and (v_clean == code_clean or f" {code_clean} " in f" {v_clean} "):
-        return True
-    if len(v_clean) > 3 and len(name_clean) > 3 and (v_clean in name_clean or name_clean in v_clean):
-        return True
+    # Check short campus keyword (e.g. "ha do", "him lam", "duong bach mai", "le van sy", "tran thi ly")
+    if code_clean and code_clean.upper() in CAMPUS_MAP:
+        mapped_full = clean_key(remove_accents(CAMPUS_MAP[code_clean.upper()]))
+        if v_clean == mapped_full or (len(v_clean) > 3 and (v_clean in mapped_full or mapped_full in v_clean)):
+            return True
     return False
 
 def is_class_match(val_in_df, target_class):
-    if not val_in_df or str(val_in_df).strip() in ['', 'nan', 'none', 'Tất cả các lớp']:
+    if not target_class or target_class in ["Tất cả các lớp", "ALL", ""]:
         return True
-    v_clean = clean_key(remove_accents(val_in_df))
+    v_str = clean_str_val(val_in_df)
+    if not v_str:
+        return False
+    v_clean = clean_key(remove_accents(v_str))
     t_clean = clean_key(remove_accents(target_class))
     if v_clean == t_clean: return True
-    if ('3-4' in v_clean and '3-4' in t_clean) or ('pre-school' in v_clean and 'pre-school' in t_clean): return True
+    if ('3-4' in v_clean and '3-4' in t_clean) or ('pre-school' in v_clean and 'pre-school' in t_clean) or ('preschool' in v_clean and 'pre-school' in t_clean): return True
     if ('4-5' in v_clean and '4-5' in t_clean) or ('kindergarten' in v_clean and 'kindergarten' in t_clean): return True
-    if ('5-6' in v_clean and '5-6' in t_clean) or ('pre-primary' in v_clean and 'pre-primary' in t_clean): return True
+    if ('5-6' in v_clean and '5-6' in t_clean) or ('pre-primary' in v_clean and 'pre-primary' in t_clean) or ('preprimary' in v_clean and 'pre-primary' in t_clean): return True
     return False
 
-def filter_records_multilevel(df, campus_code="ALL", campus_name="", class_type="Tất cả các lớp", school_year="Tất cả năm học", term_val="Tất cả kỳ/tháng", teacher_name="Tất cả giáo viên", student_name="Tất cả học sinh"):
+def filter_records_multilevel(
+    df,
+    campus_code="ALL",
+    campus_name="",
+    class_type="Tất cả các lớp",
+    school_year="Tất cả năm học",
+    term_val="Tất cả kỳ/tháng",
+    teacher_name="Tất cả giáo viên",
+    student_name="Tất cả học sinh",
+    teacher_user=""
+):
     if df is None or df.empty:
         return pd.DataFrame()
     filtered = df.copy()
-    
-    if campus_code != "ALL" and campus_name:
+
+    # Tự động suy ra mã cơ sở nếu chỉ truyền campus_name
+    eff_code = campus_code
+    if (not eff_code or eff_code == "ALL") and campus_name and campus_name not in ["Tất cả cơ sở", "ALL", ""]:
+        eff_code = get_campus_code_from_name(campus_name)
+
+    if (eff_code and eff_code != "ALL") or (campus_name and campus_name not in ["Tất cả cơ sở", "ALL", ""]):
         c_col = "campus" if "campus" in filtered.columns else "Campus"
         if c_col in filtered.columns:
-            filtered = filtered[filtered[c_col].apply(lambda v: is_campus_match(v, campus_code, campus_name))]
-            
+            filtered = filtered[filtered[c_col].apply(lambda v: is_campus_match(v, eff_code, campus_name))]
+
     if class_type and class_type != "Tất cả các lớp":
         cls_col = "class" if "class" in filtered.columns else "Class"
         if cls_col in filtered.columns:
             filtered = filtered[filtered[cls_col].apply(lambda v: is_class_match(v, class_type))]
-            
+
     if school_year and school_year != "Tất cả năm học":
         y_col = "school_year" if "school_year" in filtered.columns else "School_Year"
         if y_col in filtered.columns:
-            filtered = filtered[filtered[y_col].apply(lambda v: clean_key(v) == clean_key(school_year))]
-            
-    if term_val and term_val != "Tất cả kỳ/tháng":
+            filtered = filtered[filtered[y_col].apply(lambda v: is_year_match(v, school_year))]
+
+    if term_val and term_val not in ["Tất cả kỳ/tháng", "Cả năm (So sánh từng cột theo Tháng)", "ALL", ""]:
         t_col = "term" if "term" in filtered.columns else "Term"
+        d_col = "eval_date" if "eval_date" in filtered.columns else ("date" if "date" in filtered.columns else None)
         if t_col in filtered.columns:
-            filtered = filtered[filtered[t_col].apply(lambda v: is_term_match(v, term_val))]
-            
+            if "Kỳ 1" in str(term_val):
+                filtered = filtered[filtered[t_col].apply(lambda v: any(is_term_match(v, f"Tháng {m}") for m in [9, 10, 11, 12, 1]) or "ky1" in clean_key(v).replace(" ", "") or "kỳ 1" in str(v).lower())]
+            elif "Kỳ 2" in str(term_val):
+                filtered = filtered[filtered[t_col].apply(lambda v: any(is_term_match(v, f"Tháng {m}") for m in [1, 2, 3, 4, 5]) or "ky2" in clean_key(v).replace(" ", "") or "kỳ 2" in str(v).lower())]
+            else:
+                target_m = extract_month_num(term_val)
+                if target_m is not None:
+                    filtered = filtered[filtered.apply(lambda r: extract_month_num(r.get(t_col, ""), r.get(d_col, "") if d_col else None) == target_m, axis=1)]
+                else:
+                    filtered = filtered[filtered[t_col].apply(lambda v: is_term_match(v, term_val))]
+        elif d_col and d_col in filtered.columns:
+            target_m = extract_month_num(term_val)
+            if target_m is not None:
+                filtered = filtered[filtered[d_col].apply(lambda v: extract_month_num("", v) == target_m)]
+
     if teacher_name and teacher_name != "Tất cả giáo viên":
         tch_col = "teacher" if "teacher" in filtered.columns else "Teacher"
         if tch_col in filtered.columns:
-            filtered = filtered[filtered[tch_col].apply(lambda v: is_teacher_match(v, teacher_name, teacher_name))]
-            
+            t_u = teacher_user or teacher_name
+            filtered = filtered[filtered[tch_col].apply(lambda v: is_teacher_match(v, t_u, teacher_name))]
+
     if student_name and student_name != "Tất cả học sinh":
         std_col = "student" if "student" in filtered.columns else "Student"
         if std_col in filtered.columns:
             filtered = filtered[filtered[std_col].apply(lambda v: is_student_match(v, student_name))]
-            
+
     return filtered
 
-def synthesize_daily_logs_report(daily_df, campus_code="ALL", campus_name="", class_type="Tất cả các lớp", school_year="2025 - 2026", term_val="Tháng 10", teacher_name="Tất cả giáo viên", student_name="Tất cả học sinh"):
+def synthesize_daily_logs_report(
+    daily_df,
+    campus_code="ALL",
+    campus_name="",
+    class_type="Tất cả các lớp",
+    school_year="Tất cả năm học",
+    term_val="Tất cả kỳ/tháng",
+    teacher_name="Tất cả giáo viên",
+    student_name="Tất cả học sinh",
+    teacher_user=""
+):
     if daily_df is None or daily_df.empty:
         return pd.DataFrame()
-        
-    filtered_d = filter_records_multilevel(daily_df, campus_code=campus_code, campus_name=campus_name, class_type=class_type, school_year="Tất cả năm học", term_val="Tất cả kỳ/tháng", teacher_name=teacher_name, student_name=student_name)
-    
+
+    filtered_d = filter_records_multilevel(
+        daily_df,
+        campus_code=campus_code,
+        campus_name=campus_name,
+        class_type=class_type,
+        school_year="Tất cả năm học",
+        term_val="Tất cả kỳ/tháng",
+        teacher_name=teacher_name,
+        student_name=student_name,
+        teacher_user=teacher_user
+    )
+
     if filtered_d.empty:
         return pd.DataFrame()
-        
+
     t_col = "teacher" if "teacher" in filtered_d.columns else "Teacher"
     s_col = "student" if "student" in filtered_d.columns else "Student"
     c_col = "campus" if "campus" in filtered_d.columns else "Campus"
     cls_col = "class" if "class" in filtered_d.columns else "Class"
-    
+
+    eff_month = None
+    if term_val and term_val not in ["Tất cả kỳ/tháng", "Cả năm (So sánh từng cột theo Tháng)", "Kỳ 1", "Kỳ 2", "ALL", ""]:
+        if "Tháng" in str(term_val):
+            eff_month = term_val
+    eff_year = school_year if (school_year and school_year != "Tất cả năm học") else None
+
     unique_pairs = filtered_d[[s_col, t_col, c_col, cls_col]].drop_duplicates()
-    
+
     synth_rows = []
-    for idx, p_row in unique_pairs.iterrows():
-        std_n = str(p_row[s_col]).strip()
-        tch_n = str(p_row[t_col]).strip()
-        cmp_n = str(p_row[c_col]).strip()
-        cl_n = str(p_row[cls_col]).strip()
-        
-        if not std_n: continue
-        
-        mapped = auto_map_daily_to_criteria(std_n, tch_n, filtered_d, teacher_key=tch_n)
+    for _, p_row in unique_pairs.iterrows():
+        std_n = clean_str_val(p_row[s_col])
+        tch_n = clean_str_val(p_row[t_col])
+        cmp_n = clean_str_val(p_row[c_col])
+        cl_n = clean_str_val(p_row[cls_col])
+
+        if not std_n:
+            continue
+
+        mapped = auto_map_daily_to_criteria(
+            std_n, tch_n, filtered_d,
+            eval_month=eff_month,
+            eval_school_year=eff_year,
+            teacher_key=teacher_user or tch_n
+        )
         if mapped:
             synth_rows.append({
                 "STT": len(synth_rows) + 1,
@@ -872,167 +965,21 @@ def synthesize_daily_logs_report(daily_df, campus_code="ALL", campus_name="", cl
                 "Lớp": cl_n,
                 "Cơ sở": cmp_n,
                 "Giáo viên": tch_n,
-                "Năm học": school_year,
-                "Kỳ / Tháng": term_val,
+                "Năm học": eff_year or "Tất cả năm học",
+                "Kỳ / Tháng": eff_month or (term_val if term_val not in ["Cả năm (So sánh từng cột theo Tháng)"] else "Tổng hợp nhật ký"),
                 "TC1": mapped["TC1"],
                 "TC2": mapped["TC2"],
                 "TC3": mapped["TC3"],
                 "TC4": mapped["TC4"],
                 "TC5": mapped["TC5"],
                 "TC6": mapped["TC6"],
-                "Điểm TB (PEQ)": mapped["P_EQ"],
+                "Điểm TB (PEQ)": f"{mapped['P_EQ']:.2f}",
                 "Nhóm Trạng Thái": mapped["Group_Clean"],
                 "Bối cảnh/Minh chứng điển hình (hành vi cụ thể)": mapped["Context"],
                 "Kết luận xu hướng": mapped["Conclusion"],
                 "Kế hoạch tác động tiếp theo": mapped["Plan"]
             })
-            
-    return pd.DataFrame(synth_rows)
 
-def remove_accents(input_str):
-    if not input_str: return ''
-    s = str(input_str).strip()
-    s = re.sub(r'[àáảãạăằắẳẵặâầấẩẫậ]', 'a', s)
-    s = re.sub(r'[ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬ]', 'A', s)
-    s = re.sub(r'[èéẻẽẹêềếểễệ]', 'e', s)
-    s = re.sub(r'[ÈÉẺẼẸÊỀẾỂỄỆ]', 'E', s)
-    s = re.sub(r'[ìíỉĩị]', 'i', s)
-    s = re.sub(r'[ÌÍỈĨỊ]', 'I', s)
-    s = re.sub(r'[òóỏõọôồốổỗộơờớởỡợ]', 'o', s)
-    s = re.sub(r'[ÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢ]', 'O', s)
-    s = re.sub(r'[ùúủũụưừứửữự]', 'u', s)
-    s = re.sub(r'[ÙÚỦŨỤƯỪỨỬỮỰ]', 'U', s)
-    s = re.sub(r'[ỳýỷỹỵ]', 'y', s)
-    s = re.sub(r'[ỲÝỶỸỴ]', 'Y', s)
-    s = re.sub(r'[đ]', 'd', s)
-    s = re.sub(r'[Đ]', 'D', s)
-    return s
-
-def clean_dict_key(k):
-    return remove_accents(str(k)).lower().replace(" ", "").replace("_", "").replace("/", "").replace("(", "").replace(")", "")
-
-def get_row_value(row_dict, target_keys, default=''):
-    if not isinstance(row_dict, dict):
-        return default
-    clean_r = {clean_dict_key(k): str(v).strip() if v is not None else '' for k, v in row_dict.items()}
-    for tk in target_keys:
-        clean_tk = clean_dict_key(tk)
-        if clean_tk in clean_r and clean_r[clean_tk] != '':
-            return clean_r[clean_tk]
-    return default
-
-def is_campus_match(val_in_df, target_code, target_name):
-    if not val_in_df or str(val_in_df).strip() in ['', 'nan', 'none']:
-        return True
-    v_clean = clean_key(remove_accents(val_in_df))
-    code_clean = clean_key(target_code)
-    name_clean = clean_key(remove_accents(target_name))
-    
-    if v_clean == code_clean or v_clean == name_clean:
-        return True
-    if code_clean and len(code_clean) >= 2 and (v_clean == code_clean or f" {code_clean} " in f" {v_clean} "):
-        return True
-    if len(v_clean) > 3 and len(name_clean) > 3 and (v_clean in name_clean or name_clean in v_clean):
-        return True
-    return False
-
-def is_class_match(val_in_df, target_class):
-    if not val_in_df or str(val_in_df).strip() in ['', 'nan', 'none', 'Tất cả các lớp']:
-        return True
-    v_clean = clean_key(remove_accents(val_in_df))
-    t_clean = clean_key(remove_accents(target_class))
-    if v_clean == t_clean: return True
-    if ('3-4' in v_clean and '3-4' in t_clean) or ('pre-school' in v_clean and 'pre-school' in t_clean): return True
-    if ('4-5' in v_clean and '4-5' in t_clean) or ('kindergarten' in v_clean and 'kindergarten' in t_clean): return True
-    if ('5-6' in v_clean and '5-6' in t_clean) or ('pre-primary' in v_clean and 'pre-primary' in t_clean): return True
-    return False
-
-def filter_records_multilevel(df, campus_code="ALL", campus_name="", class_type="Tất cả các lớp", school_year="Tất cả năm học", term_val="Tất cả kỳ/tháng", teacher_name="Tất cả giáo viên", student_name="Tất cả học sinh"):
-    if df is None or df.empty:
-        return pd.DataFrame()
-    filtered = df.copy()
-    
-    if campus_code != "ALL" and campus_name:
-        c_col = "campus" if "campus" in filtered.columns else "Campus"
-        if c_col in filtered.columns:
-            filtered = filtered[filtered[c_col].apply(lambda v: is_campus_match(v, campus_code, campus_name))]
-            
-    if class_type and class_type != "Tất cả các lớp":
-        cls_col = "class" if "class" in filtered.columns else "Class"
-        if cls_col in filtered.columns:
-            filtered = filtered[filtered[cls_col].apply(lambda v: is_class_match(v, class_type))]
-            
-    if school_year and school_year != "Tất cả năm học":
-        y_col = "school_year" if "school_year" in filtered.columns else "School_Year"
-        if y_col in filtered.columns:
-            filtered = filtered[filtered[y_col].apply(lambda v: clean_key(v) == clean_key(school_year))]
-            
-    if term_val and term_val != "Tất cả kỳ/tháng":
-        t_col = "term" if "term" in filtered.columns else "Term"
-        if t_col in filtered.columns:
-            filtered = filtered[filtered[t_col].apply(lambda v: is_term_match(v, term_val))]
-            
-    if teacher_name and teacher_name != "Tất cả giáo viên":
-        tch_col = "teacher" if "teacher" in filtered.columns else "Teacher"
-        if tch_col in filtered.columns:
-            filtered = filtered[filtered[tch_col].apply(lambda v: is_teacher_match(v, teacher_name, teacher_name))]
-            
-    if student_name and student_name != "Tất cả học sinh":
-        std_col = "student" if "student" in filtered.columns else "Student"
-        if std_col in filtered.columns:
-            filtered = filtered[filtered[std_col].apply(lambda v: is_student_match(v, student_name))]
-            
-    return filtered
-
-def synthesize_daily_logs_report(daily_df, campus_code="ALL", campus_name="", class_type="Tất cả các lớp", school_year="2025 - 2026", term_val="Tháng 10", teacher_name="Tất cả giáo viên", student_name="Tất cả học sinh"):
-    if daily_df is None or daily_df.empty:
-        return pd.DataFrame()
-        
-    filtered_d = filter_records_multilevel(daily_df, campus_code=campus_code, campus_name=campus_name, class_type=class_type, school_year="Tất cả năm học", term_val="Tất cả kỳ/tháng", teacher_name=teacher_name, student_name=student_name)
-    
-    if filtered_d.empty:
-        return pd.DataFrame()
-        
-    t_col = "teacher" if "teacher" in filtered_d.columns else "Teacher"
-    s_col = "student" if "student" in filtered_d.columns else "Student"
-    c_col = "campus" if "campus" in filtered_d.columns else "Campus"
-    cls_col = "class" if "class" in filtered_d.columns else "Class"
-    
-    unique_pairs = filtered_d[[s_col, t_col, c_col, cls_col]].drop_duplicates()
-    
-    synth_rows = []
-    for idx, p_row in unique_pairs.iterrows():
-        std_n = str(p_row[s_col]).strip()
-        tch_n = str(p_row[t_col]).strip()
-        cmp_n = str(p_row[c_col]).strip()
-        cl_n = str(p_row[cls_col]).strip()
-        
-        if not std_n: continue
-        
-        mapped = auto_map_daily_to_criteria(std_n, tch_n, filtered_d, teacher_key=tch_n)
-        if mapped:
-            synth_rows.append({
-                "STT": len(synth_rows) + 1,
-                "Ngày đánh giá": datetime.today().strftime("%d/%m/%Y"),
-                "Tên học sinh": std_n,
-                "Lớp": cl_n,
-                "Cơ sở": cmp_n,
-                "Giáo viên": tch_n,
-                "Năm học": school_year,
-                "Kỳ / Tháng": term_val,
-                "TC1": mapped["TC1"],
-                "TC2": mapped["TC2"],
-                "TC3": mapped["TC3"],
-                "TC4": mapped["TC4"],
-                "TC5": mapped["TC5"],
-                "TC6": mapped["TC6"],
-                "Điểm TB (PEQ)": mapped["P_EQ"],
-                "Nhóm Trạng Thái": mapped["Group_Clean"],
-                "Bối cảnh/Minh chứng điển hình (hành vi cụ thể)": mapped["Context"],
-                "Kết luận xu hướng": mapped["Conclusion"],
-                "Kế hoạch tác động tiếp theo": mapped["Plan"]
-            })
-            
     return pd.DataFrame(synth_rows)
 
 DEFAULT_USERS_DF = pd.DataFrame([
@@ -1444,13 +1391,14 @@ def calculate_class_stats(df_comp):
         {"Chỉ số thống kê toàn lớp": "Tỉ lệ nhóm HỖ TRỢ ĐẶC BIỆT (PEQ < 2.0)", "Đợt 1": f"{ho_tro_1:.2f}%", "Đợt 2": f"{ho_tro_2:.2f}%", "Thay đổi (%)": f"{ho_tro_2 - ho_tro_1:+.2f}%"}
     ])
 
-def build_yearly_pivot_df(df_eval, roster_students=None):
+def build_yearly_pivot_df(df_eval, roster_students=None, include_meta=False):
     school_month_order = [9, 10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8]
     student_scores = {}
     student_display_name = {}
+    student_meta = {}
     found_months = set()
 
-    if roster_students:
+    if roster_students and not include_meta:
         for s_name in roster_students:
             s_cln_txt = clean_str_val(s_name)
             sk = clean_key(s_cln_txt)
@@ -1462,17 +1410,26 @@ def build_yearly_pivot_df(df_eval, roster_students=None):
         s_col = "student" if "student" in df_eval.columns else ("Tên học sinh" if "Tên học sinh" in df_eval.columns else "Student")
         t_col = "term" if "term" in df_eval.columns else ("Kỳ / Tháng" if "Kỳ / Tháng" in df_eval.columns else "Term")
         d_col = "eval_date" if "eval_date" in df_eval.columns else ("Ngày đánh giá" if "Ngày đánh giá" in df_eval.columns else "Eval_Date")
+        c_col = "campus" if "campus" in df_eval.columns else ("Cơ sở" if "Cơ sở" in df_eval.columns else "Campus")
+        cls_col = "class" if "class" in df_eval.columns else ("Lớp" if "Lớp" in df_eval.columns else "Class")
+        tch_col = "teacher" if "teacher" in df_eval.columns else ("Giáo viên" if "Giáo viên" in df_eval.columns else "Teacher")
 
         for _, r in df_eval.iterrows():
             s_raw = clean_str_val(r.get(s_col, ""))
             if not s_raw:
                 continue
-            sk = clean_key(s_raw)
-            if not sk:
+            sk_base = clean_key(s_raw)
+            if not sk_base:
                 continue
+            cmp_raw = clean_str_val(r.get(c_col, "")) if c_col in df_eval.columns else ""
+            cls_raw = clean_str_val(r.get(cls_col, "")) if cls_col in df_eval.columns else ""
+            tch_raw = clean_str_val(r.get(tch_col, "")) if tch_col in df_eval.columns else ""
+
+            sk = f"{sk_base}|{clean_key(tch_raw)}|{clean_key(cmp_raw)}" if include_meta else sk_base
             if sk not in student_display_name:
                 student_display_name[sk] = s_raw
                 student_scores[sk] = {}
+                student_meta[sk] = {"Cơ sở": cmp_raw, "Lớp": cls_raw, "Giáo viên": tch_raw}
 
             peq = _eval_peq_row(r.to_dict())
             if peq <= 0:
@@ -1485,7 +1442,8 @@ def build_yearly_pivot_df(df_eval, roster_students=None):
 
     ordered_months = [m for m in school_month_order if m in found_months]
     month_cols = [f"Tháng {m}" for m in ordered_months]
-    cols = ["STT", "Tên học sinh"] + month_cols + ["Điểm mới nhất", "Biến thiên", "Trạng thái mới nhất"]
+    meta_cols = ["Cơ sở", "Lớp", "Giáo viên"] if include_meta else []
+    cols = ["STT", "Tên học sinh"] + meta_cols + month_cols + ["Điểm mới nhất", "Biến thiên", "Trạng thái mới nhất"]
 
     if not student_display_name:
         return pd.DataFrame(columns=cols), ordered_months
@@ -1494,6 +1452,11 @@ def build_yearly_pivot_df(df_eval, roster_students=None):
     for idx, (sk, s_name) in enumerate(student_display_name.items(), start=1):
         m_map = student_scores.get(sk, {})
         row_d = {"STT": idx, "Tên học sinh": s_name}
+        if include_meta:
+            mt = student_meta.get(sk, {})
+            row_d["Cơ sở"] = mt.get("Cơ sở", "")
+            row_d["Lớp"] = mt.get("Lớp", "")
+            row_d["Giáo viên"] = mt.get("Giáo viên", "")
         seq_vals = []
         for m in ordered_months:
             col_m = f"Tháng {m}"
@@ -1520,13 +1483,13 @@ def build_yearly_pivot_df(df_eval, roster_students=None):
 
     return pd.DataFrame(rows, columns=cols), ordered_months
 
-def create_styled_evaluations_xlsx(df_export, class_name, teacher_name, campus_name, term_label, school_year):
+def create_styled_evaluations_xlsx(df_export, class_name, teacher_name, campus_name, term_label, school_year, include_admin_cols=False):
     if not OPENPYXL_AVAILABLE:
         return df_export.to_csv(index=False).encode("utf-8-sig")
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Danh_Gia_EQ_Lop"
+    ws.title = "Danh_Gia_EQ"
 
     thin = Side(border_style="thin", color="CCCCCC")
     border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -1536,12 +1499,28 @@ def create_styled_evaluations_xlsx(df_export, class_name, teacher_name, campus_n
     fill_orange = PatternFill("solid", fgColor="FFE082")
     fill_red = PatternFill("solid", fgColor="FFCDD2")
 
-    headers = [
-        "STT", "Tên học sinh", "TC1", "TC2", "TC3", "TC4", "TC5", "TC6",
-        "Điểm TB (PEQ)", "Nhóm Trạng Thái",
-        "Bối cảnh/Minh chứng điển hình (hành vi cụ thể)",
-        "Kết luận xu hướng", "Kế hoạch tác động tiếp theo"
-    ]
+    if include_admin_cols:
+        headers = [
+            "STT", "Tên học sinh", "Cơ sở", "Lớp", "Giáo viên", "Kỳ / Tháng",
+            "TC1", "TC2", "TC3", "TC4", "TC5", "TC6",
+            "Điểm TB (PEQ)", "Nhóm Trạng Thái",
+            "Bối cảnh/Minh chứng điển hình (hành vi cụ thể)",
+            "Kết luận xu hướng", "Kế hoạch tác động tiếp theo"
+        ]
+        widths = [6, 22, 26, 20, 20, 15, 7, 7, 7, 7, 7, 7, 13, 18, 38, 34, 34]
+        grp_col_idx = 14
+        center_cols = {1, 6, 7, 8, 9, 10, 11, 12, 13, 14}
+    else:
+        headers = [
+            "STT", "Tên học sinh", "TC1", "TC2", "TC3", "TC4", "TC5", "TC6",
+            "Điểm TB (PEQ)", "Nhóm Trạng Thái",
+            "Bối cảnh/Minh chứng điển hình (hành vi cụ thể)",
+            "Kết luận xu hướng", "Kế hoạch tác động tiếp theo"
+        ]
+        widths = [6, 24, 7, 7, 7, 7, 7, 7, 13, 18, 38, 34, 34]
+        grp_col_idx = 10
+        center_cols = {1, 3, 4, 5, 6, 7, 8, 9, 10}
+
     total_cols = len(headers)
 
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
@@ -1557,10 +1536,9 @@ def create_styled_evaluations_xlsx(df_export, class_name, teacher_name, campus_n
     c2.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     ws.row_dimensions[2].height = 24
 
-    s_col_n = "Tên học sinh" if (df_export is not None and "Tên học sinh" in df_export.columns) else None
-    total_stds = df_export[s_col_n].apply(clean_key).nunique() if (df_export is not None and not df_export.empty and s_col_n) else 0
+    total_rows_cnt = len(df_export) if (df_export is not None and not df_export.empty) else 0
     ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=total_cols)
-    c3 = ws.cell(row=3, column=1, value=f"Lớp: {class_name}  |  Cơ sở: {campus_name}  |  Giáo viên: {teacher_name}  |  Tổng số học sinh: {total_stds}")
+    c3 = ws.cell(row=3, column=1, value=f"Cơ sở: {campus_name}  |  Lớp: {class_name}  |  Giáo viên: {teacher_name}  |  Tổng số bản ghi: {total_rows_cnt}")
     c3.font = Font(name="Arial", size=10, bold=True, color="1A1A1A")
     c3.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[3].height = 22
@@ -1578,30 +1556,42 @@ def create_styled_evaluations_xlsx(df_export, class_name, teacher_name, campus_n
         for stt, (_, r) in enumerate(df_export.iterrows(), start=1):
             peq_v = safe_float(r.get("Điểm TB (PEQ)", 0), 0.0)
             grp_v = clean_str_val(r.get("Nhóm Trạng Thái", ""))
-            vals = [
-                stt,
-                clean_str_val(r.get("Tên học sinh", "")),
-                int(round(safe_float(r.get("TC1", 0), 0))),
-                int(round(safe_float(r.get("TC2", 0), 0))),
-                int(round(safe_float(r.get("TC3", 0), 0))),
-                int(round(safe_float(r.get("TC4", 0), 0))),
-                int(round(safe_float(r.get("TC5", 0), 0))),
-                int(round(safe_float(r.get("TC6", 0), 0))),
-                round(peq_v, 2) if peq_v > 0 else "—",
-                grp_v if grp_v else "—",
-                clean_str_val(r.get("Bối cảnh/Minh chứng điển hình (hành vi cụ thể)", "")) or "—",
-                clean_str_val(r.get("Kết luận xu hướng", "")) or "—",
-                clean_str_val(r.get("Kế hoạch tác động tiếp theo", "")) or "—",
-            ]
+            tc_vals = [int(round(safe_float(r.get(f"TC{k}", 0), 0))) for k in range(1, 7)]
+            if include_admin_cols:
+                vals = [
+                    stt,
+                    clean_str_val(r.get("Tên học sinh", "")),
+                    clean_str_val(r.get("Cơ sở", "")),
+                    clean_str_val(r.get("Lớp", "")),
+                    clean_str_val(r.get("Giáo viên", "")),
+                    clean_str_val(r.get("Kỳ / Tháng", "")),
+                    *tc_vals,
+                    round(peq_v, 2) if peq_v > 0 else "—",
+                    grp_v if grp_v else "—",
+                    clean_str_val(r.get("Bối cảnh/Minh chứng điển hình (hành vi cụ thể)", "")) or "—",
+                    clean_str_val(r.get("Kết luận xu hướng", "")) or "—",
+                    clean_str_val(r.get("Kế hoạch tác động tiếp theo", "")) or "—",
+                ]
+            else:
+                vals = [
+                    stt,
+                    clean_str_val(r.get("Tên học sinh", "")),
+                    *tc_vals,
+                    round(peq_v, 2) if peq_v > 0 else "—",
+                    grp_v if grp_v else "—",
+                    clean_str_val(r.get("Bối cảnh/Minh chứng điển hình (hành vi cụ thể)", "")) or "—",
+                    clean_str_val(r.get("Kết luận xu hướng", "")) or "—",
+                    clean_str_val(r.get("Kế hoạch tác động tiếp theo", "")) or "—",
+                ]
             for ci, v in enumerate(vals, start=1):
                 cell = ws.cell(row=curr_row, column=ci, value=v)
                 cell.font = Font(name="Arial", size=10)
                 cell.border = border_all
-                if ci in [1, 3, 4, 5, 6, 7, 8, 9, 10]:
+                if ci in center_cols:
                     cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
                 else:
                     cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
-                if ci == 10:
+                if ci == grp_col_idx:
                     g_up = grp_v.upper()
                     if "DUY TRÌ" in g_up:
                         cell.fill = fill_green
@@ -1638,7 +1628,6 @@ def create_styled_evaluations_xlsx(df_export, class_name, teacher_name, campus_n
         ws.row_dimensions[curr_row].height = 24
         curr_row += 1
 
-    widths = [6, 24, 7, 7, 7, 7, 7, 7, 13, 18, 38, 34, 34]
     for ci, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(ci)].width = w
 
@@ -1673,7 +1662,7 @@ def create_styled_yearly_pivot_xlsx(pivot_df, ordered_months, class_name, teache
 
     total_stds = len(pivot_df) if pivot_df is not None else 0
     ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=total_cols)
-    c2 = ws.cell(row=2, column=1, value=f"Lớp: {class_name}  |  Cơ sở: {campus_name}  |  Giáo viên: {teacher_name}  |  Sĩ số: {total_stds} học sinh")
+    c2 = ws.cell(row=2, column=1, value=f"Cơ sở: {campus_name}  |  Lớp: {class_name}  |  Giáo viên: {teacher_name}  |  Sĩ số: {total_stds} học sinh")
     c2.font = Font(name="Arial", size=10, bold=True, color="1A1A1A")
     c2.fill = fill_sub
     c2.alignment = Alignment(horizontal="center", vertical="center")
@@ -1695,8 +1684,8 @@ def create_styled_yearly_pivot_xlsx(pivot_df, ordered_months, class_name, teache
                 cell = ws.cell(row=curr_row, column=ci, value=val)
                 cell.font = Font(name="Arial", size=10)
                 cell.border = border_all
-                if col_n == "Tên học sinh":
-                    cell.alignment = Alignment(horizontal="left", vertical="center")
+                if col_n in ["Tên học sinh", "Cơ sở", "Lớp", "Giáo viên"]:
+                    cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
                 else:
                     cell.alignment = Alignment(horizontal="center", vertical="center")
 
@@ -1759,6 +1748,10 @@ def create_styled_yearly_pivot_xlsx(pivot_df, ordered_months, class_name, teache
             w = 6
         elif col_n == "Tên học sinh":
             w = 24
+        elif col_n == "Cơ sở":
+            w = 26
+        elif col_n in ["Lớp", "Giáo viên"]:
+            w = 20
         elif col_n == "Trạng thái mới nhất":
             w = 22
         else:
@@ -1769,13 +1762,13 @@ def create_styled_yearly_pivot_xlsx(pivot_df, ordered_months, class_name, teache
     wb.save(bio)
     return bio.getvalue()
 
-def create_styled_comparisons_xlsx(df_export, class_name, teacher_name, campus_name, school_year, p1_lbl="Đợt 1", p2_lbl="Đợt 2"):
+def create_styled_comparisons_xlsx(df_export, class_name, teacher_name, campus_name, school_year, p1_lbl="Đợt 1", p2_lbl="Đợt 2", include_admin_cols=False):
     if not OPENPYXL_AVAILABLE:
         return df_export.to_csv(index=False).encode("utf-8-sig")
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Xu_Huong_EQ_Lop"
+    ws.title = "Xu_Huong_EQ"
 
     thin = Side(border_style="thin", color="CCCCCC")
     border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -1785,10 +1778,26 @@ def create_styled_comparisons_xlsx(df_export, class_name, teacher_name, campus_n
     fill_orange = PatternFill("solid", fgColor="FFE082")
     fill_red = PatternFill("solid", fgColor="FFCDD2")
 
-    headers = [
-        "STT", "Tên học sinh", "Đợt 1", "Điểm Đợt 1", "Đợt 2", "Điểm Đợt 2",
-        "Biến thiên", "Xu hướng EQ", "Kết luận xu hướng", "Kế hoạch tác động tiếp theo"
-    ]
+    if include_admin_cols:
+        headers = [
+            "STT", "Tên học sinh", "Cơ sở", "Lớp", "Giáo viên",
+            "Đợt 1", "Điểm Đợt 1", "Đợt 2", "Điểm Đợt 2",
+            "Biến thiên", "Xu hướng EQ", "Kết luận xu hướng", "Kế hoạch tác động tiếp theo"
+        ]
+        widths = [6, 22, 26, 20, 20, 16, 12, 16, 12, 12, 22, 34, 34]
+        delta_col_idx = 10
+        trend_col_idx = 11
+        center_cols = {1, 6, 7, 8, 9, 10, 11}
+    else:
+        headers = [
+            "STT", "Tên học sinh", "Đợt 1", "Điểm Đợt 1", "Đợt 2", "Điểm Đợt 2",
+            "Biến thiên", "Xu hướng EQ", "Kết luận xu hướng", "Kế hoạch tác động tiếp theo"
+        ]
+        widths = [6, 24, 16, 12, 16, 12, 12, 22, 34, 34]
+        delta_col_idx = 7
+        trend_col_idx = 8
+        center_cols = {1, 3, 4, 5, 6, 7, 8}
+
     total_cols = len(headers)
 
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
@@ -1798,16 +1807,15 @@ def create_styled_comparisons_xlsx(df_export, class_name, teacher_name, campus_n
     ws.row_dimensions[1].height = 28
 
     ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=total_cols)
-    c2 = ws.cell(row=2, column=1, value="Bảng này so sánh kết quả giữa 2 tháng (hoặc 2 kỳ) để đưa ra nhận định về sự tiến bộ cảm xúc của từng trẻ và toàn lớp")
+    c2 = ws.cell(row=2, column=1, value="Bảng này so sánh kết quả giữa 2 tháng (hoặc 2 kỳ) để đưa ra nhận định về sự tiến bộ cảm xúc của từng trẻ và toàn lớp/cơ sở/hệ thống")
     c2.font = Font(name="Arial", size=9.5, italic=True, color="333333")
     c2.fill = fill_sub
     c2.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[2].height = 22
 
-    s_col_n = "Tên học sinh" if (df_export is not None and "Tên học sinh" in df_export.columns) else None
-    total_stds = df_export[s_col_n].apply(clean_key).nunique() if (df_export is not None and not df_export.empty and s_col_n) else 0
+    total_rows_cnt = len(df_export) if (df_export is not None and not df_export.empty) else 0
     ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=total_cols)
-    c3 = ws.cell(row=3, column=1, value=f"Lớp: {class_name}  |  Cơ sở: {campus_name}  |  Giáo viên: {teacher_name}  |  Số học sinh so sánh: {total_stds}")
+    c3 = ws.cell(row=3, column=1, value=f"Cơ sở: {campus_name}  |  Lớp: {class_name}  |  Giáo viên: {teacher_name}  |  Số bản ghi so sánh: {total_rows_cnt}")
     c3.font = Font(name="Arial", size=10, bold=True, color="1A1A1A")
     c3.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[3].height = 22
@@ -1827,34 +1835,51 @@ def create_styled_comparisons_xlsx(df_export, class_name, teacher_name, campus_n
             s2_v = round(safe_float(r.get("Điểm đợt 2", 0), 0.0), 2)
             d_v = round(safe_float(r.get("Biến thiên", s2_v - s1_v), 0.0), 2)
             tr_v = clean_str_val(r.get("Xu hướng EQ", ""))
-            vals = [
-                stt,
-                clean_str_val(r.get("Tên học sinh", "")),
-                clean_str_val(r.get("Đợt 1", p1_lbl)),
-                s1_v if s1_v > 0 else "—",
-                clean_str_val(r.get("Đợt 2", p2_lbl)),
-                s2_v if s2_v > 0 else "—",
-                f"{d_v:+.2f}",
-                tr_v if tr_v else "—",
-                clean_str_val(r.get("Kết luận xu hướng", "")) or "—",
-                clean_str_val(r.get("Kế hoạch tác động tiếp theo", "")) or "—",
-            ]
+            if include_admin_cols:
+                vals = [
+                    stt,
+                    clean_str_val(r.get("Tên học sinh", "")),
+                    clean_str_val(r.get("Cơ sở", "")),
+                    clean_str_val(r.get("Lớp", "")),
+                    clean_str_val(r.get("Giáo viên", "")),
+                    clean_str_val(r.get("Đợt 1", p1_lbl)),
+                    s1_v if s1_v > 0 else "—",
+                    clean_str_val(r.get("Đợt 2", p2_lbl)),
+                    s2_v if s2_v > 0 else "—",
+                    f"{d_v:+.2f}" if (s1_v > 0 and s2_v > 0) else "—",
+                    tr_v if tr_v else "—",
+                    clean_str_val(r.get("Kết luận xu hướng", "")) or "—",
+                    clean_str_val(r.get("Kế hoạch tác động tiếp theo", "")) or "—",
+                ]
+            else:
+                vals = [
+                    stt,
+                    clean_str_val(r.get("Tên học sinh", "")),
+                    clean_str_val(r.get("Đợt 1", p1_lbl)),
+                    s1_v if s1_v > 0 else "—",
+                    clean_str_val(r.get("Đợt 2", p2_lbl)),
+                    s2_v if s2_v > 0 else "—",
+                    f"{d_v:+.2f}" if (s1_v > 0 and s2_v > 0) else "—",
+                    tr_v if tr_v else "—",
+                    clean_str_val(r.get("Kết luận xu hướng", "")) or "—",
+                    clean_str_val(r.get("Kế hoạch tác động tiếp theo", "")) or "—",
+                ]
             for ci, v in enumerate(vals, start=1):
                 cell = ws.cell(row=curr_row, column=ci, value=v)
                 cell.font = Font(name="Arial", size=10)
                 cell.border = border_all
-                if ci in [1, 3, 4, 5, 6, 7, 8]:
+                if ci in center_cols:
                     cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
                 else:
                     cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
-                if ci == 7:
+                if ci == delta_col_idx and (s1_v > 0 and s2_v > 0):
                     if d_v > 0:
                         cell.fill = fill_green
                         cell.font = Font(name="Arial", size=10, bold=True, color="1B5E20")
                     elif d_v < 0:
                         cell.fill = fill_red
                         cell.font = Font(name="Arial", size=10, bold=True, color="B71C1C")
-                elif ci == 8:
+                elif ci == trend_col_idx:
                     t_up = tr_v.upper()
                     if "TIẾN BỘ" in t_up or "DUY TRÌ" in t_up:
                         cell.fill = fill_green
@@ -1867,7 +1892,7 @@ def create_styled_comparisons_xlsx(df_export, class_name, teacher_name, campus_n
 
     curr_row += 1
     ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=total_cols)
-    sh = ws.cell(row=curr_row, column=1, value="Thông tin phân tích tổng hợp toàn lớp (Tỉ lệ % các nhóm giữa Đợt 1 và Đợt 2)")
+    sh = ws.cell(row=curr_row, column=1, value="Thông tin phân tích tổng hợp (Tỉ lệ % các nhóm giữa Đợt 1 và Đợt 2)")
     sh.font = Font(name="Arial", size=10, bold=True, color="1A1A1A")
     sh.fill = fill_sub
     sh.border = border_all
@@ -1889,7 +1914,123 @@ def create_styled_comparisons_xlsx(df_export, class_name, teacher_name, campus_n
             sc.alignment = Alignment(horizontal="left" if col_i == 1 else "center", vertical="center")
         curr_row += 1
 
-    widths = [6, 24, 16, 12, 16, 12, 12, 22, 34, 34]
+    for ci, w in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(ci)].width = w
+
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()
+
+def format_daily_logs_export(df):
+    cols = [
+        "STT", "Ngày", "Tên học sinh", "Cơ sở", "Lớp", "Giáo viên",
+        "Trạng thái & Cảm xúc ghi nhận", "Bối cảnh nổi bật",
+        "Can thiệp / Hỗ trợ của cô", "Xu hướng & Nhận xét ngày"
+    ]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+
+    df_clean = df.copy()
+    s_col = "student" if "student" in df_clean.columns else "Student"
+    if s_col in df_clean.columns:
+        df_clean = df_clean[df_clean[s_col].apply(clean_str_val) != ""].copy()
+    if df_clean.empty:
+        return pd.DataFrame(columns=cols)
+
+    def get_s(c_name):
+        if c_name in df_clean.columns:
+            return [clean_str_val(x) for x in df_clean[c_name].values]
+        return [""] * len(df_clean)
+
+    export_df = pd.DataFrame()
+    export_df["STT"] = range(1, len(df_clean) + 1)
+    export_df["Ngày"] = [clean_date_str(x) for x in get_s("date")]
+    export_df["Tên học sinh"] = get_s("student")
+    export_df["Cơ sở"] = get_s("campus")
+    export_df["Lớp"] = get_s("class")
+    export_df["Giáo viên"] = get_s("teacher")
+    export_df["Trạng thái & Cảm xúc ghi nhận"] = get_s("emotions")
+    export_df["Bối cảnh nổi bật"] = get_s("note")
+    export_df["Can thiệp / Hỗ trợ của cô"] = get_s("intervention")
+    export_df["Xu hướng & Nhận xét ngày"] = get_s("summary")
+    return export_df
+
+def create_styled_daily_logs_xlsx(df_export, scope_title, filter_summary):
+    if not OPENPYXL_AVAILABLE:
+        return df_export.to_csv(index=False).encode("utf-8-sig")
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Nhat_Ky_Cam_Xuc"
+
+    thin = Side(border_style="thin", color="CCCCCC")
+    border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
+    fill_gold = PatternFill("solid", fgColor="FFC107")
+    fill_sub = PatternFill("solid", fgColor="FFF8E1")
+    fill_absent = PatternFill("solid", fgColor="E3F2FD")
+    fill_zebra = PatternFill("solid", fgColor="FFFDF5")
+
+    headers = [
+        "STT", "Ngày", "Tên học sinh", "Cơ sở", "Lớp", "Giáo viên",
+        "Trạng thái & Cảm xúc ghi nhận", "Bối cảnh nổi bật",
+        "Can thiệp / Hỗ trợ của cô", "Xu hướng & Nhận xét ngày"
+    ]
+    total_cols = len(headers)
+
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
+    c1 = ws.cell(row=1, column=1, value=f"NHẬT KÝ THEO DÕI CẢM XÚC HẰNG NGÀY — {scope_title.upper()}")
+    c1.font = Font(name="Arial", size=13, bold=True, color="1A1A1A")
+    c1.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 28
+
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=total_cols)
+    c2 = ws.cell(row=2, column=1, value=f"{filter_summary}  |  Tổng số bản ghi: {len(df_export) if df_export is not None else 0}")
+    c2.font = Font(name="Arial", size=10, bold=True, color="333333")
+    c2.fill = fill_sub
+    c2.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[2].height = 22
+
+    for ci, h_text in enumerate(headers, start=1):
+        cell = ws.cell(row=4, column=ci, value=h_text)
+        cell.font = Font(name="Arial", size=10, bold=True, color="1A1A1A")
+        cell.fill = fill_gold
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = border_all
+    ws.row_dimensions[4].height = 28
+
+    curr_row = 5
+    if df_export is not None and not df_export.empty:
+        for idx_r, (_, r) in enumerate(df_export.iterrows(), start=1):
+            emo_val = clean_str_val(r.get("Trạng thái & Cảm xúc ghi nhận", ""))
+            is_abs = ("nghỉ học" in emo_val.lower()) or ("vắng mặt" in emo_val.lower())
+            vals = [
+                idx_r,
+                clean_str_val(r.get("Ngày", "")),
+                clean_str_val(r.get("Tên học sinh", "")),
+                clean_str_val(r.get("Cơ sở", "")),
+                clean_str_val(r.get("Lớp", "")),
+                clean_str_val(r.get("Giáo viên", "")),
+                emo_val or "—",
+                clean_str_val(r.get("Bối cảnh nổi bật", "")) or "—",
+                clean_str_val(r.get("Can thiệp / Hỗ trợ của cô", "")) or "—",
+                clean_str_val(r.get("Xu hướng & Nhận xét ngày", "")) or "—",
+            ]
+            for ci, v in enumerate(vals, start=1):
+                cell = ws.cell(row=curr_row, column=ci, value=v)
+                cell.font = Font(name="Arial", size=10, italic=is_abs, color="0D47A1" if is_abs else "1A1A1A")
+                cell.border = border_all
+                if is_abs:
+                    cell.fill = fill_absent
+                elif idx_r % 2 == 0:
+                    cell.fill = fill_zebra
+                if ci in [1, 2]:
+                    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                else:
+                    cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+            ws.row_dimensions[curr_row].height = 34
+            curr_row += 1
+
+    widths = [6, 13, 22, 24, 20, 20, 40, 30, 30, 34]
     for ci, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(ci)].width = w
 
@@ -2072,20 +2213,31 @@ else:
             "📈 3. Bảng So Sánh & Xu Hướng EQ",
             "📝 4. Nhật ký Cảm xúc Toàn Trường"
         ])
-        
+
         if main_menu == "👑 1. Tạo & Quản lý Tài khoản BGH":
             st.subheader("👑 TẠO & QUẢN LÝ TÀI KHOẢN BGH CƠ SỞ")
             with st.form(key="form_create_bgh", clear_on_submit=True):
                 col1, col2 = st.columns(2)
-                with col1: BGH_code = st.selectbox("Chọn Cơ sở quản lý:", list(CAMPUS_MAP.keys()), format_func=lambda x: f"{x} - {CAMPUS_MAP[x]}")
-                with col2: BGH_name = st.text_input("Tên đại diện BGH:", value=f"BGH {CAMPUS_MAP[BGH_code]}").strip()
-                BGH_u = st.text_input("Tên đăng nhập BGH:", value=f"BGH{BGH_code}").strip()
-                BGH_p = st.text_input("Mật khẩu BGH:", value="123456")
+                with col1:
+                    BGH_code = st.selectbox(
+                        "Chọn Cơ sở quản lý:",
+                        list(CAMPUS_MAP.keys()),
+                        format_func=lambda x: f"{x} - {CAMPUS_MAP[x]}"
+                    )
+                with col2:
+                    BGH_name = st.text_input("Tên đại diện BGH:", value=f"BGH {CAMPUS_MAP[BGH_code]}").strip()
+                col3, col4 = st.columns(2)
+                with col3:
+                    BGH_u = st.text_input("Tên đăng nhập BGH:", value=f"BGH{BGH_code}").strip()
+                with col4:
+                    BGH_p = st.text_input("Mật khẩu BGH:", value="123456").strip()
                 btn_bgh = st.form_submit_button("➕ Tạo Tài Khoản BGH (Nhấn Enter)")
-                
+
                 if btn_bgh:
                     clean_bgh_u = clean_key(BGH_u)
-                    if clean_bgh_u in users_dict:
+                    if not clean_bgh_u:
+                        st.warning("⚠️ Vui lòng nhập Tên đăng nhập BGH!")
+                    elif clean_bgh_u in users_dict:
                         st.warning(f"⚠️ Tên đăng nhập `{BGH_u}` đã tồn tại!")
                     else:
                         new_row = pd.DataFrame([{
@@ -2096,92 +2248,262 @@ else:
                         st.session_state.users_df = pd.concat([st.session_state.users_df, new_row], ignore_index=True)
                         st.session_state.users_df["_clean"] = st.session_state.users_df["username"].apply(clean_key)
                         st.session_state.users_df = st.session_state.users_df.drop_duplicates(subset=["_clean"], keep="last").drop(columns=["_clean"])
-                        
+
                         if save_sheet_to_gas("Users", st.session_state.users_df):
                             st.success(f"🎉 Đã lưu vĩnh viễn trên Google Sheets! TK: `{BGH_u}` | Mật khẩu: `{BGH_p}`")
                             st.rerun()
 
             st.markdown("---")
-            st.dataframe(st.session_state.users_df, use_container_width=True)
+            st.markdown("##### 📋 Danh Sách & Quản Lý Tài Khoản Toàn Hệ Thống")
+            role_filter_sa = st.radio(
+                "🔍 Lọc nhanh tài khoản theo vai trò:",
+                ["BGH Cơ sở (campus_admin)", "Giáo viên (teacher)", "Tất cả tài khoản"],
+                horizontal=True,
+                key="sa_role_filter"
+            )
+
+            u_df_all = st.session_state.users_df
+            col_role_u = "role" if "role" in u_df_all.columns else "Role"
+            if role_filter_sa.startswith("BGH"):
+                view_u_df = u_df_all[u_df_all[col_role_u].apply(clean_key) == "campus_admin"]
+            elif role_filter_sa.startswith("Giáo viên"):
+                view_u_df = u_df_all[u_df_all[col_role_u].apply(clean_key) == "teacher"]
+            else:
+                view_u_df = u_df_all
+
+            if not view_u_df.empty:
+                for idx in view_u_df.index.tolist():
+                    row = st.session_state.users_df.loc[idx]
+                    u_username = clean_str_val(row.get("username", row.get("Username", "")))
+                    u_name = clean_str_val(row.get("name", row.get("Name", "")))
+                    u_role = clean_key(row.get("role", row.get("Role", "teacher")))
+                    u_code = clean_str_val(row.get("campus_code", row.get("Campus_Code", "")))
+                    u_campus = clean_str_val(row.get("campus", row.get("Campus", "")))
+                    u_class = clean_str_val(row.get("class_name", row.get("Class_Name", "")))
+                    u_status = clean_str_val(row.get("status", row.get("Status", "active")))
+                    status_badge = "🟢 Hoạt động" if clean_key(u_status) == "active" else "🔴 Đã khóa"
+                    role_icon = "👑" if u_role == "super_admin" else ("🏫" if u_role == "campus_admin" else "👩‍🏫")
+
+                    c_u1, c_u2, c_u3, c_u4 = st.columns([2.8, 0.9, 1.0, 0.9])
+                    with c_u1:
+                        st.write(f"{role_icon} **{u_name}** | TK: `{u_username}` | CS: `{u_code or u_campus}` | Lớp: `{u_class}` | {status_badge}")
+                    with c_u2:
+                        if st.button("✏️ Sửa", key=f"sa_edit_u_{idx}"):
+                            st.session_state[f"sa_editing_u_{idx}"] = not st.session_state.get(f"sa_editing_u_{idx}", False)
+                    with c_u3:
+                        if u_role != "super_admin":
+                            toggle_txt = "🔒 Khóa" if clean_key(u_status) == "active" else "🔓 Mở khóa"
+                            if st.button(toggle_txt, key=f"sa_toggle_u_{idx}"):
+                                new_st = "inactive" if clean_key(u_status) == "active" else "active"
+                                st.session_state.users_df.loc[idx, "status"] = new_st
+                                if save_sheet_to_gas("Users", st.session_state.users_df):
+                                    st.success(f"Đã chuyển trạng thái TK **{u_username}** sang `{new_st}`!")
+                                    st.rerun()
+                    with c_u4:
+                        if u_role != "super_admin":
+                            if st.button("🗑️ Xóa", key=f"sa_del_u_{idx}"):
+                                st.session_state.users_df = st.session_state.users_df.drop(idx).reset_index(drop=True)
+                                if save_sheet_to_gas("Users", st.session_state.users_df):
+                                    st.success(f"Đã xóa tài khoản **{u_username}**!")
+                                    st.rerun()
+
+                    if st.session_state.get(f"sa_editing_u_{idx}", False):
+                        with st.form(key=f"sa_form_edit_u_{idx}"):
+                            st.markdown(f"**Chỉnh sửa tài khoản: `{u_username}`**")
+                            ce1, ce2, ce3 = st.columns(3)
+                            with ce1:
+                                new_u_name = st.text_input("Họ tên / Tên hiển thị:", value=u_name)
+                            with ce2:
+                                new_u_pass = st.text_input("Mật khẩu mới:", value=clean_str_val(row.get("password", row.get("Password", "123456"))))
+                            with ce3:
+                                if u_role == "campus_admin":
+                                    code_keys = list(CAMPUS_MAP.keys())
+                                    cur_c_idx = code_keys.index(u_code) if u_code in code_keys else 0
+                                    new_u_code = st.selectbox("Cơ sở quản lý:", code_keys, index=cur_c_idx, format_func=lambda x: f"{x} - {CAMPUS_MAP[x]}")
+                                    new_u_class = "Tất cả"
+                                elif u_role == "teacher":
+                                    new_u_code = u_code
+                                    new_u_class = st.selectbox("Khối Lớp:", TFA_CLASSES, index=TFA_CLASSES.index(u_class) if u_class in TFA_CLASSES else 0)
+                                else:
+                                    new_u_code = u_code
+                                    new_u_class = u_class
+                            if st.form_submit_button("💾 Lưu Thay Đổi"):
+                                st.session_state.users_df.loc[idx, "name"] = new_u_name.strip()
+                                st.session_state.users_df.loc[idx, "password"] = new_u_pass.strip()
+                                if u_role == "campus_admin":
+                                    st.session_state.users_df.loc[idx, "campus_code"] = new_u_code
+                                    st.session_state.users_df.loc[idx, "campus"] = CAMPUS_MAP[new_u_code]
+                                elif u_role == "teacher":
+                                    st.session_state.users_df.loc[idx, "class_name"] = new_u_class
+                                if save_sheet_to_gas("Users", st.session_state.users_df):
+                                    st.session_state[f"sa_editing_u_{idx}"] = False
+                                    st.success(f"🎉 Đã cập nhật tài khoản `{u_username}`!")
+                                    st.rerun()
+                    st.markdown("<hr style='margin: 4px 0;'>", unsafe_allow_html=True)
+            else:
+                st.info("Chưa có tài khoản nào thuộc nhóm đã chọn.")
 
         elif main_menu == "📊 2. Báo cáo EQ Toàn Hệ Thống":
             st.subheader("📊 BÁO CÁO TỔNG HỢP EQ TOÀN HỆ THỐNG")
-            
+
+            with st.expander("ℹ️ Ghi chú & Hướng dẫn giải thích công thức phân loại (Chuẩn mẫu TFA)", expanded=False):
+                st.markdown("""
+- **Công thức:** `P_EQ = (TC1 + TC2 + TC3 + TC4 + TC5 + TC6) / 6` (Thang đo Mức 1 -> Mức 4)
+- 🟢 **DUY TRÌ (3.20 – 4.00)** | 🟠 **CẦN CẢI THIỆN (2.00 – 3.19)** | 🔴 **HỖ TRỢ ĐẶC BIỆT (< 2.00)**
+- Tất cả báo cáo tải xuống đều xuất định dạng **Excel (`.xlsx`) chuẩn màu sắc & bố cục TFA**.
+                """)
+
             st.markdown("##### 🔍 Bộ Lọc Dữ Liệu Báo Cáo Chuyên Sâu 6 Cấp (Toàn Trường)")
             c1, c2, c3 = st.columns(3)
-            with c1: sa_sel_campus = st.selectbox("1. Chọn Cơ sở:", ["Tất cả cơ sở"] + list(CAMPUS_MAP.values()), key="sa_eval_campus")
-            with c2: sa_sel_class = st.selectbox("2. Chọn Khối Lớp:", ["Tất cả các lớp"] + TFA_CLASSES, key="sa_eval_class")
-            with c3: sa_sel_year = st.selectbox("3. Chọn Năm Học:", ["Tất cả năm học"] + SCHOOL_YEAR_OPTIONS, key="sa_eval_year")
-            
+            with c1:
+                sa_sel_campus = st.selectbox("1. Chọn Cơ sở:", ["Tất cả cơ sở"] + list(CAMPUS_MAP.values()), key="sa_eval_campus")
+                sa_campus_code = get_campus_code_from_name(sa_sel_campus)
+            with c2:
+                sa_sel_class = st.selectbox("2. Chọn Khối Lớp:", ["Tất cả các lớp"] + TFA_CLASSES, key="sa_eval_class")
+            with c3:
+                sa_sel_year = st.selectbox("3. Chọn Năm Học:", ["Tất cả năm học"] + SCHOOL_YEAR_OPTIONS, key="sa_eval_year")
+
             c4, c5, c6 = st.columns(3)
             with c4:
                 month_list = [f"Tháng {m}" for m in range(1, 13)] + ["Kỳ 1", "Kỳ 2"]
-                sa_sel_term = st.selectbox("4. Chọn Kỳ/Tháng:", ["Tất cả kỳ/tháng"] + month_list, key="sa_eval_term")
-            
+                sa_sel_term = st.selectbox(
+                    "4. Chế độ xem / Kỳ-Tháng:",
+                    ["Cả năm (So sánh từng cột theo Tháng)", "Tất cả kỳ/tháng"] + month_list,
+                    key="sa_eval_term"
+                )
+
             with c5:
                 u_df = st.session_state.users_df
                 if not u_df.empty and "role" in u_df.columns:
                     t_mask = u_df["role"].apply(clean_key) == "teacher"
                     if sa_sel_campus != "Tất cả cơ sở":
-                        t_mask = t_mask & u_df["campus"].apply(lambda v: is_campus_match(v, sa_sel_campus, sa_sel_campus))
+                        t_mask = t_mask & u_df["campus"].apply(lambda v: is_campus_match(v, sa_campus_code, sa_sel_campus))
                     if sa_sel_class != "Tất cả các lớp":
                         t_mask = t_mask & u_df["class_name"].apply(lambda v: is_class_match(v, sa_sel_class))
                     avail_teachers = u_df[t_mask]["name"].dropna().unique().tolist()
                 else:
                     avail_teachers = []
                 sa_sel_teacher = st.selectbox("5. Chọn Giáo Viên:", ["Tất cả giáo viên"] + avail_teachers, key="sa_eval_teacher")
-                
+                sa_tch_user, sa_tch_name = get_teacher_keys_by_name(st.session_state.users_df, sa_sel_teacher)
+
             with c6:
                 s_df = st.session_state.students_df
                 if not s_df.empty:
                     if sa_sel_teacher != "Tất cả giáo viên":
-                        s_df = s_df[s_df["teacher_user"].apply(lambda v: is_teacher_match(v, sa_sel_teacher, sa_sel_teacher))]
-                    avail_students = s_df["student_name"].dropna().unique().tolist()
+                        s_df_f = s_df[s_df["teacher_user"].apply(lambda v: is_teacher_match(v, sa_tch_user, sa_tch_name))]
+                    elif sa_sel_campus != "Tất cả cơ sở" and not u_df.empty:
+                        valid_t_users = [clean_key(u) for u in u_df[t_mask]["username"].dropna().tolist()]
+                        s_df_f = s_df[s_df["teacher_user"].apply(lambda v: clean_key(v) in valid_t_users)]
+                    else:
+                        s_df_f = s_df
+                    avail_students = s_df_f["student_name"].dropna().unique().tolist()
                 else:
                     avail_students = []
                 sa_sel_student = st.selectbox("6. Chọn Học Sinh:", ["Tất cả học sinh"] + avail_students, key="sa_eval_student")
-            
+
             st.markdown("---")
-            
-            tab1, tab2 = st.tabs(["📊 1. Báo Cáo Đánh Giá EQ 6 Tiêu Chí (Đã Lưu)", "⚡ 2. TỰ ĐỘNG XUẤT BÁO CÁO EQ TỪ NHẬT KÝ HẰNG NGÀY (DAILY LOGS)"])
-            
+            sa_year_lbl = sa_sel_year if sa_sel_year != "Tất cả năm học" else "Tất cả năm học"
+            sa_file_tag = sa_campus_code if sa_campus_code != "ALL" else "ToanHeThong"
+
+            tab1, tab2 = st.tabs([
+                "📊 1. Báo Cáo Đánh Giá EQ (Đã Lưu)",
+                "⚡ 2. TỰ ĐỘNG XUẤT BÁO CÁO EQ TỪ NHẬT KÝ HẰNG NGÀY (DAILY LOGS)"
+            ])
+
             with tab1:
                 df_eval_raw = st.session_state.evaluations_df
-                df_filtered = filter_records_multilevel(df_eval_raw, campus_code="ALL", campus_name=sa_sel_campus, class_type=sa_sel_class, school_year=sa_sel_year, term_val=sa_sel_term, teacher_name=sa_sel_teacher, student_name=sa_sel_student)
-                
-                df_export = format_evaluations_export(df_filtered)
-                st.dataframe(df_export, use_container_width=True)
-                
-                if not df_filtered.empty:
-                    render_eq_charts(df_filtered, "(Đã Lọc)")
-                else:
-                    st.info("ℹ️ Không tìm thấy đánh giá EQ 6 tiêu chí phù hợp với bộ lọc đã chọn.")
-                    
-                st.download_button(
-                    "📥 Xuất File CSV/Excel Bảng Đánh Giá EQ (Đã Lưu)",
-                    df_export.to_csv(index=False).encode('utf-8-sig'),
-                    f"Bao_Cao_EQ_TFA_{datetime.today().strftime('%Y%m%d')}.csv", "text/csv",
-                    key="sa_eval_download_btn"
+                df_filtered = filter_records_multilevel(
+                    df_eval_raw,
+                    campus_code=sa_campus_code,
+                    campus_name=sa_sel_campus,
+                    class_type=sa_sel_class,
+                    school_year=sa_sel_year,
+                    term_val=sa_sel_term,
+                    teacher_name=sa_sel_teacher,
+                    student_name=sa_sel_student,
+                    teacher_user=sa_tch_user
                 )
-                
+
+                if not df_filtered.empty:
+                    s_c_sa = "student" if "student" in df_filtered.columns else "Student"
+                    df_filtered = df_filtered[df_filtered[s_c_sa].apply(clean_str_val) != ""].copy()
+                    df_filtered["_peq_chk"] = [_eval_peq_row(r.to_dict()) for _, r in df_filtered.iterrows()]
+                    df_filtered = df_filtered[df_filtered["_peq_chk"] > 0].drop(columns=["_peq_chk"]).copy()
+
+                if sa_sel_term == "Cả năm (So sánh từng cột theo Tháng)":
+                    st.markdown("##### 📅 Bảng Tổng Hợp Điểm EQ Theo Từng Tháng (Cả Năm — Toàn Hệ Thống)")
+                    sa_pivot_df, sa_ord_months = build_yearly_pivot_df(df_filtered, include_meta=True)
+                    st.dataframe(sa_pivot_df, use_container_width=True, hide_index=True)
+
+                    if not df_filtered.empty:
+                        df_latest_sa = df_filtered.copy()
+                        s_c_sa = "student" if "student" in df_latest_sa.columns else "Student"
+                        t_c_sa = "teacher" if "teacher" in df_latest_sa.columns else "Teacher"
+                        df_latest_sa["_k"] = df_latest_sa[s_c_sa].apply(clean_key) + "|" + df_latest_sa[t_c_sa].apply(clean_key)
+                        df_latest_sa = df_latest_sa.drop_duplicates(subset=["_k"], keep="last").drop(columns=["_k"])
+                        render_eq_charts(df_latest_sa, f"({sa_sel_campus})")
+                    else:
+                        st.info("ℹ️ Không tìm thấy dữ liệu đánh giá EQ phù hợp với bộ lọc đã chọn.")
+
+                    sa_pivot_xlsx = create_styled_yearly_pivot_xlsx(
+                        sa_pivot_df, sa_ord_months, sa_sel_class, sa_sel_teacher, sa_sel_campus, sa_year_lbl
+                    )
+                    st.download_button(
+                        "📥 Xuất Báo Cáo EQ Cả Năm Chuẩn Mẫu TFA (.xlsx)",
+                        sa_pivot_xlsx,
+                        f"Bao_Cao_EQ_Ca_Nam_{sa_file_tag}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="sa_pivot_download_btn"
+                    )
+                else:
+                    df_export = format_evaluations_export(df_filtered)
+                    st.dataframe(df_export, use_container_width=True, hide_index=True)
+
+                    if not df_filtered.empty:
+                        render_eq_charts(df_filtered, f"({sa_sel_campus} - {sa_sel_term})")
+                    else:
+                        st.info("ℹ️ Không tìm thấy đánh giá EQ 6 tiêu chí phù hợp với bộ lọc đã chọn.")
+
+                    sa_eval_xlsx = create_styled_evaluations_xlsx(
+                        df_export, sa_sel_class, sa_sel_teacher, sa_sel_campus,
+                        sa_sel_term, sa_year_lbl, include_admin_cols=True
+                    )
+                    st.download_button(
+                        "📥 Xuất Báo Cáo Đánh Giá EQ 6 Tiêu Chí Chuẩn Mẫu TFA (.xlsx)",
+                        sa_eval_xlsx,
+                        f"Bao_Cao_EQ_{sa_file_tag}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="sa_eval_download_btn"
+                    )
+
             with tab2:
                 st.markdown("##### ⚡ Tự Động Gom Nhật Ký Cảm Xúc Hằng Ngày & Tổng Hợp Báo Cáo (1-Click)")
-                st.caption("BGH/Admin có thể chủ động xuất báo cáo ngay bất kỳ lúc nào từ dữ liệu Nhật ký ngày của trẻ do các cô nhập mà không cần chờ Giáo viên lưu Đánh giá 6 Tiêu chí.")
-                
+                st.caption("Admin có thể chủ động xuất báo cáo ngay bất kỳ lúc nào từ dữ liệu Nhật ký ngày của trẻ (lọc đúng theo Cơ sở, Lớp, Năm học, Tháng, Giáo viên, Học sinh đã chọn ở trên).")
+
                 df_synth = synthesize_daily_logs_report(
                     st.session_state.daily_logs_df,
-                    campus_code="ALL", campus_name=sa_sel_campus,
-                    class_type=sa_sel_class, school_year=sa_sel_year if sa_sel_year != "Tất cả năm học" else "2025 - 2026",
-                    term_val=sa_sel_term if sa_sel_term != "Tất cả kỳ/tháng" else "Tháng 10",
-                    teacher_name=sa_sel_teacher, student_name=sa_sel_student
+                    campus_code=sa_campus_code,
+                    campus_name=sa_sel_campus,
+                    class_type=sa_sel_class,
+                    school_year=sa_sel_year,
+                    term_val=sa_sel_term,
+                    teacher_name=sa_sel_teacher,
+                    student_name=sa_sel_student,
+                    teacher_user=sa_tch_user
                 )
-                
+
                 if not df_synth.empty:
-                    st.dataframe(df_synth, use_container_width=True)
+                    st.dataframe(df_synth, use_container_width=True, hide_index=True)
+                    render_eq_charts(df_synth, "(Tổng Hợp Tự Động Từ Nhật Ký)")
+                    sa_synth_xlsx = create_styled_evaluations_xlsx(
+                        df_synth, sa_sel_class, sa_sel_teacher, sa_sel_campus,
+                        f"Tự động từ Nhật ký - {sa_sel_term}", sa_year_lbl, include_admin_cols=True
+                    )
                     st.download_button(
-                        "📥 Tải Báo Cáo EQ Tự Động Từ Nhật Ký Ngày (.csv)",
-                        df_synth.to_csv(index=False).encode('utf-8-sig'),
-                        f"Bao_Cao_EQ_Tu_Dong_Tu_Nhat_Ky_Ngay_TFA_{datetime.today().strftime('%Y%m%d')}.csv", "text/csv",
+                        "📥 Xuất Báo Cáo EQ Tự Động Từ Nhật Ký Chuẩn Mẫu TFA (.xlsx)",
+                        sa_synth_xlsx,
+                        f"Bao_Cao_EQ_Tu_Dong_{sa_file_tag}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         key="sa_dl_download_btn"
                     )
                 else:
@@ -2189,22 +2511,140 @@ else:
 
         elif main_menu == "📈 3. Bảng So Sánh & Xu Hướng EQ":
             st.subheader("📈 BẢNG SO SÁNH & XU HƯỚNG PHÁT TRIỂN EQ TOÀN TRƯỜNG")
-            df_comp_raw = st.session_state.comparisons_df
-            df_comp_export = format_comparisons_export(df_comp_raw)
-            
-            st.dataframe(df_comp_export, use_container_width=True)
-            st.markdown("##### 📊 Bảng Thống Kê Chỉ Số Biến Thiên Toàn Trường")
-            st.table(calculate_class_stats(df_comp_raw))
-            
+
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                sa_cmp_campus = st.selectbox("1. Cơ sở:", ["Tất cả cơ sở"] + list(CAMPUS_MAP.values()), key="sa_cmp_campus")
+                sa_cmp_code = get_campus_code_from_name(sa_cmp_campus)
+            with c2:
+                sa_cmp_class = st.selectbox("2. Khối Lớp:", ["Tất cả các lớp"] + TFA_CLASSES, key="sa_cmp_class")
+            with c3:
+                sa_cmp_year = st.selectbox("3. Năm học:", ["Tất cả năm học"] + SCHOOL_YEAR_OPTIONS, key="sa_cmp_year")
+            with c4:
+                u_df = st.session_state.users_df
+                if not u_df.empty and "role" in u_df.columns:
+                    tm = u_df["role"].apply(clean_key) == "teacher"
+                    if sa_cmp_campus != "Tất cả cơ sở":
+                        tm = tm & u_df["campus"].apply(lambda v: is_campus_match(v, sa_cmp_code, sa_cmp_campus))
+                    if sa_cmp_class != "Tất cả các lớp":
+                        tm = tm & u_df["class_name"].apply(lambda v: is_class_match(v, sa_cmp_class))
+                    cmp_teachers = u_df[tm]["name"].dropna().unique().tolist()
+                else:
+                    cmp_teachers = []
+                sa_cmp_teacher = st.selectbox("4. Giáo viên:", ["Tất cả giáo viên"] + cmp_teachers, key="sa_cmp_teacher")
+                sa_cmp_tuser, _ = get_teacher_keys_by_name(st.session_state.users_df, sa_cmp_teacher)
+
+            df_comp_filtered = filter_records_multilevel(
+                st.session_state.comparisons_df,
+                campus_code=sa_cmp_code,
+                campus_name=sa_cmp_campus,
+                class_type=sa_cmp_class,
+                school_year=sa_cmp_year,
+                teacher_name=sa_cmp_teacher,
+                teacher_user=sa_cmp_tuser
+            )
+
+            pair_opts_sa = []
+            if not df_comp_filtered.empty:
+                p1_c = "period_1" if "period_1" in df_comp_filtered.columns else "Period_1"
+                p2_c = "period_2" if "period_2" in df_comp_filtered.columns else "Period_2"
+                df_comp_filtered = df_comp_filtered.copy()
+                df_comp_filtered["_pair_lbl"] = df_comp_filtered.apply(
+                    lambda r: f"{clean_str_val(r.get(p1_c, 'Đợt 1'))} -> {clean_str_val(r.get(p2_c, 'Đợt 2'))}",
+                    axis=1
+                )
+                for lb in df_comp_filtered["_pair_lbl"].tolist():
+                    if lb not in pair_opts_sa:
+                        pair_opts_sa.append(lb)
+
+            sel_pair_sa = st.selectbox("🔍 Lọc theo Đợt so sánh:", ["Tất cả đợt so sánh"] + pair_opts_sa, key="sa_cmp_pair")
+            if sel_pair_sa != "Tất cả đợt so sánh" and not df_comp_filtered.empty:
+                df_comp_filtered = df_comp_filtered[df_comp_filtered["_pair_lbl"] == sel_pair_sa].copy()
+
+            df_comp_export = format_comparisons_export(df_comp_filtered)
+            st.dataframe(df_comp_export, use_container_width=True, hide_index=True)
+
+            st.markdown("##### 📊 Bảng Thống Kê Chỉ Số Biến Thiên (Tỉ lệ % các nhóm)")
+            st.table(calculate_class_stats(df_comp_filtered))
+
+            sa_cmp_tag = sa_cmp_code if sa_cmp_code != "ALL" else "ToanHeThong"
+            sa_cmp_xlsx = create_styled_comparisons_xlsx(
+                df_comp_export, sa_cmp_class, sa_cmp_teacher, sa_cmp_campus,
+                sa_cmp_year, include_admin_cols=True
+            )
             st.download_button(
-                "📥 Xuất File CSV/Excel Bảng Xu Hướng EQ Chuẩn Mẫu",
-                df_comp_export.to_csv(index=False).encode('utf-8-sig'),
-                f"Bang_Xu_Huong_EQ_TFA_{datetime.today().strftime('%Y%m%d')}.csv", "text/csv"
+                "📥 Xuất Bảng Xu Hướng EQ Chuẩn Mẫu TFA (.xlsx)",
+                sa_cmp_xlsx,
+                f"Bang_Xu_Huong_EQ_{sa_cmp_tag}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="sa_cmp_download_btn"
             )
 
         else:
             st.subheader("📝 NHẬT KÝ CẢM XÚC TOÀN HỆ THỐNG")
-            st.dataframe(st.session_state.daily_logs_df, use_container_width=True)
+
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                sa_dl_campus = st.selectbox("1. Cơ sở:", ["Tất cả cơ sở"] + list(CAMPUS_MAP.values()), key="sa_dl_campus")
+                sa_dl_code = get_campus_code_from_name(sa_dl_campus)
+            with c2:
+                sa_dl_class = st.selectbox("2. Khối Lớp:", ["Tất cả các lớp"] + TFA_CLASSES, key="sa_dl_class")
+            with c3:
+                sa_dl_month = st.selectbox("3. Tháng:", ["Tất cả kỳ/tháng"] + [f"Tháng {m}" for m in range(1, 13)], key="sa_dl_month")
+
+            c4, c5 = st.columns(2)
+            with c4:
+                u_df = st.session_state.users_df
+                if not u_df.empty and "role" in u_df.columns:
+                    tm = u_df["role"].apply(clean_key) == "teacher"
+                    if sa_dl_campus != "Tất cả cơ sở":
+                        tm = tm & u_df["campus"].apply(lambda v: is_campus_match(v, sa_dl_code, sa_dl_campus))
+                    if sa_dl_class != "Tất cả các lớp":
+                        tm = tm & u_df["class_name"].apply(lambda v: is_class_match(v, sa_dl_class))
+                    dl_teachers = u_df[tm]["name"].dropna().unique().tolist()
+                else:
+                    dl_teachers = []
+                sa_dl_teacher = st.selectbox("4. Giáo viên:", ["Tất cả giáo viên"] + dl_teachers, key="sa_dl_teacher")
+                sa_dl_tuser, sa_dl_tname = get_teacher_keys_by_name(st.session_state.users_df, sa_dl_teacher)
+            with c5:
+                s_df = st.session_state.students_df
+                if not s_df.empty:
+                    if sa_dl_teacher != "Tất cả giáo viên":
+                        s_dl_f = s_df[s_df["teacher_user"].apply(lambda v: is_teacher_match(v, sa_dl_tuser, sa_dl_tname))]
+                    else:
+                        s_dl_f = s_df
+                    dl_students = s_dl_f["student_name"].dropna().unique().tolist()
+                else:
+                    dl_students = []
+                sa_dl_student = st.selectbox("5. Học sinh:", ["Tất cả học sinh"] + dl_students, key="sa_dl_student")
+
+            df_dl_filtered = filter_records_multilevel(
+                st.session_state.daily_logs_df,
+                campus_code=sa_dl_code,
+                campus_name=sa_dl_campus,
+                class_type=sa_dl_class,
+                term_val=sa_dl_month,
+                teacher_name=sa_dl_teacher,
+                student_name=sa_dl_student,
+                teacher_user=sa_dl_tuser
+            )
+
+            df_dl_export = format_daily_logs_export(df_dl_filtered)
+            st.dataframe(df_dl_export, use_container_width=True, hide_index=True)
+
+            sa_dl_tag = sa_dl_code if sa_dl_code != "ALL" else "ToanHeThong"
+            sa_dl_xlsx = create_styled_daily_logs_xlsx(
+                df_dl_export,
+                f"HỆ THỐNG TFA ({sa_dl_campus})",
+                f"Khối lớp: {sa_dl_class} | Giáo viên: {sa_dl_teacher} | Tháng: {sa_dl_month}"
+            )
+            st.download_button(
+                "📥 Xuất Nhật Ký Cảm Xúc Chuẩn Mẫu TFA (.xlsx)",
+                sa_dl_xlsx,
+                f"Nhat_Ky_Cam_Xuc_{sa_dl_tag}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="sa_dl_log_download_btn"
+            )
 
     # =========================================================================
     # VAI TRÒ 2: BGH TỪNG CƠ SỞ (CAMPUS ADMIN)
@@ -2215,21 +2655,22 @@ else:
         main_menu = st.sidebar.radio(f"DANH MỤC BGH ({my_code}):", [
             f"🏫 1. Tạo & Quản lý Giáo viên ({my_code})",
             f"📊 2. Báo cáo EQ Cơ sở ({my_code})",
-            f"📈 3. Bảng So Sánh Xu Hướng ({my_code})"
+            f"📈 3. Bảng So Sánh Xu Hướng ({my_code})",
+            f"📝 4. Nhật ký Cảm xúc Cơ sở ({my_code})"
         ])
-        
+
         if main_menu == f"🏫 1. Tạo & Quản lý Giáo viên ({my_code})":
             st.subheader(f"🏫 BGH QUẢN LÝ VÀ TẠO TÀI KHOẢN GIÁO VIÊN: {my_campus.upper()}")
-            
+
             with st.form(key="form_create_gv", clear_on_submit=True):
                 st.markdown("##### ➕ Tạo Tài Khoản Giáo Viên Mới (Gõ xong nhấn Enter)")
                 col1, col2, col3 = st.columns([1.5, 2, 1.5])
                 with col1: t_class = st.selectbox("Khối Lớp phụ trách:", TFA_CLASSES)
                 with col2: t_name = st.text_input("Họ và tên Giáo viên:").strip()
                 with col3: t_phone = st.text_input("Số điện thoại (dùng làm SĐT/TK):").strip()
-                
+
                 btn_gv = st.form_submit_button("➕ Tạo Tài Khoản Giáo Viên (Hoặc nhấn Enter)")
-                
+
                 if btn_gv:
                     if t_phone and t_name:
                         gen_u = f"{t_phone}{my_code}"
@@ -2245,7 +2686,7 @@ else:
                             st.session_state.users_df = pd.concat([st.session_state.users_df, new_row], ignore_index=True)
                             st.session_state.users_df["_clean"] = st.session_state.users_df["username"].apply(clean_key)
                             st.session_state.users_df = st.session_state.users_df.drop_duplicates(subset=["_clean"], keep="last").drop(columns=["_clean"])
-                            
+
                             if save_sheet_to_gas("Users", st.session_state.users_df):
                                 st.success(f"🎉 Đã lưu vĩnh viễn giáo viên {t_name} trên Google Sheets! TK: `{gen_u}` | Mật khẩu: `123456`")
                                 st.rerun()
@@ -2254,16 +2695,16 @@ else:
 
             st.markdown("---")
             st.markdown(f"##### 📋 Danh Sách Giáo Viên Cơ Sở {my_code}")
-            
+
             col_campus = "campus_code" if "campus_code" in st.session_state.users_df.columns else "Campus_Code"
             col_role = "role" if "role" in st.session_state.users_df.columns else "Role"
-            
+
             gv_df = st.session_state.users_df[
-                (st.session_state.users_df[col_role].apply(clean_key) == 'teacher') & 
+                (st.session_state.users_df[col_role].apply(clean_key) == 'teacher') &
                 (st.session_state.users_df[col_campus].apply(clean_key) == clean_key(my_code))
             ]
             gv_idx_list = gv_df.index.tolist()
-            
+
             if gv_idx_list:
                 for idx in gv_idx_list:
                     row = st.session_state.users_df.loc[idx]
@@ -2272,7 +2713,7 @@ else:
                     u_class = row.get('class_name', row.get('Class_Name', 'Chưa xếp lớp'))
                     u_status = row.get('status', row.get('Status', 'active'))
                     status_badge = "🟢 Đang hoạt động" if clean_key(u_status) == "active" else "🔴 Đã khóa"
-                    
+
                     c_g1, c_g2, c_g3, c_g4 = st.columns([2.5, 1, 1, 1])
                     with c_g1:
                         st.write(f"👩‍🏫 **{u_name}** | Lớp: `{u_class}` | TK: `{u_username}` | {status_badge}")
@@ -2293,7 +2734,7 @@ else:
                             if save_sheet_to_gas("Users", st.session_state.users_df):
                                 st.success(f"Đã xóa tài khoản giáo viên **{u_name}**!")
                                 st.rerun()
-                    
+
                     if st.session_state.get(f"editing_gv_{idx}", False):
                         with st.form(key=f"form_edit_gv_detail_{idx}"):
                             st.markdown(f"**Sửa thông tin cho Giáo viên: {u_name}**")
@@ -2302,7 +2743,7 @@ else:
                             with col_e2: new_gv_name = st.text_input("Họ và tên:", value=u_name)
                             with col_e3: new_gv_pass = st.text_input("Mật khẩu mới:", value=str(row.get('password', row.get('Password', '123456'))))
                             btn_save_gv = st.form_submit_button("💾 Lưu Thay Đổi")
-                            
+
                             if btn_save_gv:
                                 st.session_state.users_df.loc[idx, 'name'] = new_gv_name.strip()
                                 st.session_state.users_df.loc[idx, 'class_name'] = new_gv_class
@@ -2317,18 +2758,29 @@ else:
 
         elif main_menu == f"📊 2. Báo cáo EQ Cơ sở ({my_code})":
             st.subheader(f"📊 BÁO CÁO TỔNG HỢP EQ CƠ SỞ: {my_campus.upper()}")
-            
+
+            with st.expander("ℹ️ Ghi chú & Hướng dẫn giải thích công thức phân loại (Chuẩn mẫu TFA)", expanded=False):
+                st.markdown("""
+- **Công thức:** `P_EQ = (TC1 + TC2 + TC3 + TC4 + TC5 + TC6) / 6` (Thang đo Mức 1 -> Mức 4)
+- 🟢 **DUY TRÌ (3.20 – 4.00)** | 🟠 **CẦN CẢI THIỆN (2.00 – 3.19)** | 🔴 **HỖ TRỢ ĐẶC BIỆT (< 2.00)**
+- Tất cả báo cáo tải xuống đều xuất định dạng **Excel (`.xlsx`) chuẩn màu sắc & bố cục TFA**.
+                """)
+
             st.markdown(f"##### 🔍 Bộ Lọc Dữ Liệu Báo Cáo Cơ Sở {my_code}")
             c1, c2, c3 = st.columns(3)
             with c1: st.info(f"🏢 **Cơ sở:** {my_campus}")
             with c2: ca_sel_class = st.selectbox("1. Chọn Khối Lớp:", ["Tất cả các lớp"] + TFA_CLASSES, key="ca_eval_class")
             with c3: ca_sel_year = st.selectbox("2. Chọn Năm Học:", ["Tất cả năm học"] + SCHOOL_YEAR_OPTIONS, key="ca_eval_year")
-            
-            c4, c5 = st.columns(2)
+
+            c4, c5, c6 = st.columns(3)
             with c4:
                 month_list = [f"Tháng {m}" for m in range(1, 13)] + ["Kỳ 1", "Kỳ 2"]
-                ca_sel_term = st.selectbox("3. Chọn Kỳ/Tháng:", ["Tất cả kỳ/tháng"] + month_list, key="ca_eval_term")
-                
+                ca_sel_term = st.selectbox(
+                    "3. Chế độ xem / Kỳ-Tháng:",
+                    ["Cả năm (So sánh từng cột theo Tháng)", "Tất cả kỳ/tháng"] + month_list,
+                    key="ca_eval_term"
+                )
+
             with c5:
                 u_df = st.session_state.users_df
                 if not u_df.empty and "role" in u_df.columns:
@@ -2336,76 +2788,261 @@ else:
                     if ca_sel_class != "Tất cả các lớp":
                         t_mask = t_mask & u_df["class_name"].apply(lambda v: is_class_match(v, ca_sel_class))
                     avail_teachers = u_df[t_mask]["name"].dropna().unique().tolist()
+                    campus_t_users = [clean_key(u) for u in u_df[t_mask]["username"].dropna().tolist()]
                 else:
                     avail_teachers = []
+                    campus_t_users = []
                 ca_sel_teacher = st.selectbox("4. Chọn Giáo Viên:", ["Tất cả giáo viên"] + avail_teachers, key="ca_eval_teacher")
-                
-            s_df = st.session_state.students_df
-            if not s_df.empty:
-                if ca_sel_teacher != "Tất cả giáo viên":
-                    s_df = s_df[s_df["teacher_user"].apply(lambda v: is_teacher_match(v, ca_sel_teacher, ca_sel_teacher))]
-                avail_students = s_df["student_name"].dropna().unique().tolist()
-            else:
-                avail_students = []
-            ca_sel_student = st.selectbox("5. Chọn Học Sinh:", ["Tất cả học sinh"] + avail_students, key="ca_eval_student")
-            
+                ca_tch_user, ca_tch_name = get_teacher_keys_by_name(st.session_state.users_df, ca_sel_teacher)
+
+            with c6:
+                s_df = st.session_state.students_df
+                if not s_df.empty:
+                    if ca_sel_teacher != "Tất cả giáo viên":
+                        s_df_f = s_df[s_df["teacher_user"].apply(lambda v: is_teacher_match(v, ca_tch_user, ca_tch_name))]
+                    elif campus_t_users:
+                        s_df_f = s_df[s_df["teacher_user"].apply(lambda v: clean_key(v) in campus_t_users)]
+                    else:
+                        s_df_f = pd.DataFrame()
+                    avail_students = s_df_f["student_name"].dropna().unique().tolist() if not s_df_f.empty else []
+                else:
+                    avail_students = []
+                ca_sel_student = st.selectbox("5. Chọn Học Sinh:", ["Tất cả học sinh"] + avail_students, key="ca_eval_student")
+
             st.markdown("---")
-            
-            tab1, tab2 = st.tabs(["📊 1. Báo Cáo Đánh Giá EQ Cơ Sở (Đã Lưu)", "⚡ 2. TỰ ĐỘNG XUẤT BÁO CÁO EQ TỪ NHẬT KÝ HẰNG NGÀY (DAILY LOGS)"])
-            
+            ca_year_lbl = ca_sel_year if ca_sel_year != "Tất cả năm học" else "Tất cả năm học"
+
+            tab1, tab2 = st.tabs([
+                "📊 1. Báo Cáo Đánh Giá EQ Cơ Sở (Đã Lưu)",
+                "⚡ 2. TỰ ĐỘNG XUẤT BÁO CÁO EQ TỪ NHẬT KÝ HẰNG NGÀY (DAILY LOGS)"
+            ])
+
             with tab1:
                 df_eval_raw = st.session_state.evaluations_df
-                df_filtered = filter_records_multilevel(df_eval_raw, campus_code=my_code, campus_name=my_campus, class_type=ca_sel_class, school_year=ca_sel_year, term_val=ca_sel_term, teacher_name=ca_sel_teacher, student_name=ca_sel_student)
-                
-                df_export = format_evaluations_export(df_filtered)
-                st.dataframe(df_export, use_container_width=True)
-                
-                if not df_filtered.empty:
-                    render_eq_charts(df_filtered, f"({my_code})")
-                else:
-                    st.info(f"ℹ️ Không tìm thấy đánh giá EQ 6 tiêu chí phù hợp với bộ lọc tại cơ sở {my_code}.")
-                    
-                st.download_button(
-                    "📥 Xuất File CSV/Excel Báo Cáo EQ Cơ Sở",
-                    df_export.to_csv(index=False).encode('utf-8-sig'),
-                    f"Bao_Cao_EQ_{my_code}_{datetime.today().strftime('%Y%m%d')}.csv", "text/csv",
-                    key="ca_eval_download_btn"
+                df_filtered = filter_records_multilevel(
+                    df_eval_raw,
+                    campus_code=my_code,
+                    campus_name=my_campus,
+                    class_type=ca_sel_class,
+                    school_year=ca_sel_year,
+                    term_val=ca_sel_term,
+                    teacher_name=ca_sel_teacher,
+                    student_name=ca_sel_student,
+                    teacher_user=ca_tch_user
                 )
-                
+
+                if not df_filtered.empty:
+                    s_c_ca = "student" if "student" in df_filtered.columns else "Student"
+                    df_filtered = df_filtered[df_filtered[s_c_ca].apply(clean_str_val) != ""].copy()
+                    df_filtered["_peq_chk"] = [_eval_peq_row(r.to_dict()) for _, r in df_filtered.iterrows()]
+                    df_filtered = df_filtered[df_filtered["_peq_chk"] > 0].drop(columns=["_peq_chk"]).copy()
+
+                if ca_sel_term == "Cả năm (So sánh từng cột theo Tháng)":
+                    st.markdown(f"##### 📅 Bảng Tổng Hợp Điểm EQ Theo Từng Tháng (Cả Năm — {my_code})")
+                    ca_pivot_df, ca_ord_months = build_yearly_pivot_df(df_filtered, include_meta=True)
+                    st.dataframe(ca_pivot_df, use_container_width=True, hide_index=True)
+
+                    if not df_filtered.empty:
+                        df_latest_ca = df_filtered.copy()
+                        s_c_ca = "student" if "student" in df_latest_ca.columns else "Student"
+                        t_c_ca = "teacher" if "teacher" in df_latest_ca.columns else "Teacher"
+                        df_latest_ca["_k"] = df_latest_ca[s_c_ca].apply(clean_key) + "|" + df_latest_ca[t_c_ca].apply(clean_key)
+                        df_latest_ca = df_latest_ca.drop_duplicates(subset=["_k"], keep="last").drop(columns=["_k"])
+                        render_eq_charts(df_latest_ca, f"({my_code})")
+                    else:
+                        st.info(f"ℹ️ Không tìm thấy dữ liệu đánh giá EQ phù hợp tại cơ sở {my_code}.")
+
+                    ca_pivot_xlsx = create_styled_yearly_pivot_xlsx(
+                        ca_pivot_df, ca_ord_months, ca_sel_class, ca_sel_teacher, my_campus, ca_year_lbl
+                    )
+                    st.download_button(
+                        f"📥 Xuất Báo Cáo EQ Cả Năm Cơ Sở {my_code} Chuẩn Mẫu TFA (.xlsx)",
+                        ca_pivot_xlsx,
+                        f"Bao_Cao_EQ_Ca_Nam_{my_code}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="ca_pivot_download_btn"
+                    )
+                else:
+                    df_export = format_evaluations_export(df_filtered)
+                    st.dataframe(df_export, use_container_width=True, hide_index=True)
+
+                    if not df_filtered.empty:
+                        render_eq_charts(df_filtered, f"({my_code} - {ca_sel_term})")
+                    else:
+                        st.info(f"ℹ️ Không tìm thấy đánh giá EQ 6 tiêu chí phù hợp với bộ lọc tại cơ sở {my_code}.")
+
+                    ca_eval_xlsx = create_styled_evaluations_xlsx(
+                        df_export, ca_sel_class, ca_sel_teacher, my_campus,
+                        ca_sel_term, ca_year_lbl, include_admin_cols=True
+                    )
+                    st.download_button(
+                        f"📥 Xuất Báo Cáo Đánh Giá EQ Cơ Sở {my_code} Chuẩn Mẫu TFA (.xlsx)",
+                        ca_eval_xlsx,
+                        f"Bao_Cao_EQ_{my_code}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="ca_eval_download_btn"
+                    )
+
             with tab2:
                 st.markdown("##### ⚡ Tự Động Gom Nhật Ký Cảm Xúc Hằng Ngày & Tổng Hợp Báo Cáo (1-Click)")
-                st.caption("BGH Cơ sở có thể chủ động xuất báo cáo ngay bất kỳ lúc nào từ dữ liệu Nhật ký ngày của trẻ do các cô nhập mà không cần chờ Giáo viên lưu Đánh giá 6 Tiêu chí.")
-                
+                st.caption("BGH Cơ sở có thể chủ động xuất báo cáo ngay bất kỳ lúc nào từ dữ liệu Nhật ký ngày của trẻ (lọc đúng theo Khối lớp, Năm học, Tháng, Giáo viên, Học sinh đã chọn ở trên).")
+
                 df_synth = synthesize_daily_logs_report(
                     st.session_state.daily_logs_df,
-                    campus_code=my_code, campus_name=my_campus,
-                    class_type=ca_sel_class, school_year=ca_sel_year if ca_sel_year != "Tất cả năm học" else "2025 - 2026",
-                    term_val=ca_sel_term if ca_sel_term != "Tất cả kỳ/tháng" else "Tháng 10",
-                    teacher_name=ca_sel_teacher, student_name=ca_sel_student
+                    campus_code=my_code,
+                    campus_name=my_campus,
+                    class_type=ca_sel_class,
+                    school_year=ca_sel_year,
+                    term_val=ca_sel_term,
+                    teacher_name=ca_sel_teacher,
+                    student_name=ca_sel_student,
+                    teacher_user=ca_tch_user
                 )
-                
+
                 if not df_synth.empty:
-                    st.dataframe(df_synth, use_container_width=True)
+                    st.dataframe(df_synth, use_container_width=True, hide_index=True)
+                    render_eq_charts(df_synth, f"({my_code} - Tự Động Từ Nhật Ký)")
+                    ca_synth_xlsx = create_styled_evaluations_xlsx(
+                        df_synth, ca_sel_class, ca_sel_teacher, my_campus,
+                        f"Tự động từ Nhật ký - {ca_sel_term}", ca_year_lbl, include_admin_cols=True
+                    )
                     st.download_button(
-                        "📥 Tải Báo Cáo EQ Tự Động Từ Nhật Ký Ngày (.csv)",
-                        df_synth.to_csv(index=False).encode('utf-8-sig'),
-                        f"Bao_Cao_EQ_Tu_Dong_Tu_Nhat_Ky_Ngay_{my_code}_{datetime.today().strftime('%Y%m%d')}.csv", "text/csv",
+                        f"📥 Xuất Báo Cáo EQ Tự Động Từ Nhật Ký {my_code} Chuẩn Mẫu TFA (.xlsx)",
+                        ca_synth_xlsx,
+                        f"Bao_Cao_EQ_Tu_Dong_{my_code}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         key="ca_dl_download_btn"
                     )
                 else:
                     st.info("ℹ️ Chưa ghi nhận Nhật ký cảm xúc hằng ngày nào phù hợp với bộ lọc đã chọn.")
 
-        else:
+        elif main_menu == f"📈 3. Bảng So Sánh Xu Hướng ({my_code})":
             st.subheader(f"📈 BẢNG SO SÁNH XU HƯỚNG EQ CƠ SỞ: {my_campus.upper()}")
-            c_col = "campus" if "campus" in st.session_state.comparisons_df.columns else "Campus"
-            df_comp_c = filter_df_by_clean_col(st.session_state.comparisons_df, c_col, my_campus)
+
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                ca_cmp_class = st.selectbox("1. Khối Lớp:", ["Tất cả các lớp"] + TFA_CLASSES, key="ca_cmp_class")
+            with c2:
+                ca_cmp_year = st.selectbox("2. Năm học:", ["Tất cả năm học"] + SCHOOL_YEAR_OPTIONS, key="ca_cmp_year")
+            with c3:
+                u_df = st.session_state.users_df
+                if not u_df.empty and "role" in u_df.columns:
+                    tm = (u_df["role"].apply(clean_key) == "teacher") & u_df["campus"].apply(lambda v: is_campus_match(v, my_code, my_campus))
+                    if ca_cmp_class != "Tất cả các lớp":
+                        tm = tm & u_df["class_name"].apply(lambda v: is_class_match(v, ca_cmp_class))
+                    ca_cmp_teachers = u_df[tm]["name"].dropna().unique().tolist()
+                else:
+                    ca_cmp_teachers = []
+                ca_cmp_teacher = st.selectbox("3. Giáo viên:", ["Tất cả giáo viên"] + ca_cmp_teachers, key="ca_cmp_teacher")
+                ca_cmp_tuser, _ = get_teacher_keys_by_name(st.session_state.users_df, ca_cmp_teacher)
+
+            df_comp_c = filter_records_multilevel(
+                st.session_state.comparisons_df,
+                campus_code=my_code,
+                campus_name=my_campus,
+                class_type=ca_cmp_class,
+                school_year=ca_cmp_year,
+                teacher_name=ca_cmp_teacher,
+                teacher_user=ca_cmp_tuser
+            )
+
+            pair_opts_ca = []
+            if not df_comp_c.empty:
+                p1_c = "period_1" if "period_1" in df_comp_c.columns else "Period_1"
+                p2_c = "period_2" if "period_2" in df_comp_c.columns else "Period_2"
+                df_comp_c = df_comp_c.copy()
+                df_comp_c["_pair_lbl"] = df_comp_c.apply(
+                    lambda r: f"{clean_str_val(r.get(p1_c, 'Đợt 1'))} -> {clean_str_val(r.get(p2_c, 'Đợt 2'))}",
+                    axis=1
+                )
+                for lb in df_comp_c["_pair_lbl"].tolist():
+                    if lb not in pair_opts_ca:
+                        pair_opts_ca.append(lb)
+
+            sel_pair_ca = st.selectbox("🔍 Lọc theo Đợt so sánh:", ["Tất cả đợt so sánh"] + pair_opts_ca, key="ca_cmp_pair")
+            if sel_pair_ca != "Tất cả đợt so sánh" and not df_comp_c.empty:
+                df_comp_c = df_comp_c[df_comp_c["_pair_lbl"] == sel_pair_ca].copy()
+
             df_comp_export = format_comparisons_export(df_comp_c)
-            
-            st.dataframe(df_comp_export, use_container_width=True)
+            st.dataframe(df_comp_export, use_container_width=True, hide_index=True)
+
+            st.markdown(f"##### 📊 Bảng Thống Kê Chỉ Số Biến Thiên Cơ Sở {my_code}")
+            st.table(calculate_class_stats(df_comp_c))
+
+            ca_cmp_xlsx = create_styled_comparisons_xlsx(
+                df_comp_export, ca_cmp_class, ca_cmp_teacher, my_campus,
+                ca_cmp_year, include_admin_cols=True
+            )
             st.download_button(
-                "📥 Xuất File CSV/Excel Bảng Xu Hướng EQ Cơ Sở",
-                df_comp_export.to_csv(index=False).encode('utf-8-sig'),
-                f"Bang_Xu_Huong_EQ_{my_code}_{datetime.today().strftime('%Y%m%d')}.csv", "text/csv"
+                f"📥 Xuất Bảng Xu Hướng EQ Cơ Sở {my_code} Chuẩn Mẫu TFA (.xlsx)",
+                ca_cmp_xlsx,
+                f"Bang_Xu_Huong_EQ_{my_code}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="ca_cmp_download_btn"
+            )
+
+        else:
+            st.subheader(f"📝 NHẬT KÝ CẢM XÚC HẰNG NGÀY CƠ SỞ: {my_campus.upper()}")
+
+            c1, c2 = st.columns(2)
+            with c1:
+                ca_dl_class = st.selectbox("1. Khối Lớp:", ["Tất cả các lớp"] + TFA_CLASSES, key="ca_dl_class")
+            with c2:
+                ca_dl_month = st.selectbox("2. Tháng:", ["Tất cả kỳ/tháng"] + [f"Tháng {m}" for m in range(1, 13)], key="ca_dl_month")
+
+            c3, c4 = st.columns(2)
+            with c3:
+                u_df = st.session_state.users_df
+                if not u_df.empty and "role" in u_df.columns:
+                    tm = (u_df["role"].apply(clean_key) == "teacher") & u_df["campus"].apply(lambda v: is_campus_match(v, my_code, my_campus))
+                    if ca_dl_class != "Tất cả các lớp":
+                        tm = tm & u_df["class_name"].apply(lambda v: is_class_match(v, ca_dl_class))
+                    ca_dl_teachers = u_df[tm]["name"].dropna().unique().tolist()
+                    ca_dl_tusers = [clean_key(u) for u in u_df[tm]["username"].dropna().tolist()]
+                else:
+                    ca_dl_teachers = []
+                    ca_dl_tusers = []
+                ca_dl_teacher = st.selectbox("3. Giáo viên:", ["Tất cả giáo viên"] + ca_dl_teachers, key="ca_dl_teacher")
+                ca_dl_tuser, ca_dl_tname = get_teacher_keys_by_name(st.session_state.users_df, ca_dl_teacher)
+            with c4:
+                s_df = st.session_state.students_df
+                if not s_df.empty:
+                    if ca_dl_teacher != "Tất cả giáo viên":
+                        s_dl_f = s_df[s_df["teacher_user"].apply(lambda v: is_teacher_match(v, ca_dl_tuser, ca_dl_tname))]
+                    elif ca_dl_tusers:
+                        s_dl_f = s_df[s_df["teacher_user"].apply(lambda v: clean_key(v) in ca_dl_tusers)]
+                    else:
+                        s_dl_f = pd.DataFrame()
+                    ca_dl_students = s_dl_f["student_name"].dropna().unique().tolist() if not s_dl_f.empty else []
+                else:
+                    ca_dl_students = []
+                ca_dl_student = st.selectbox("4. Học sinh:", ["Tất cả học sinh"] + ca_dl_students, key="ca_dl_student")
+
+            df_dl_c = filter_records_multilevel(
+                st.session_state.daily_logs_df,
+                campus_code=my_code,
+                campus_name=my_campus,
+                class_type=ca_dl_class,
+                term_val=ca_dl_month,
+                teacher_name=ca_dl_teacher,
+                student_name=ca_dl_student,
+                teacher_user=ca_dl_tuser
+            )
+
+            df_dl_c_export = format_daily_logs_export(df_dl_c)
+            st.dataframe(df_dl_c_export, use_container_width=True, hide_index=True)
+
+            ca_dl_xlsx = create_styled_daily_logs_xlsx(
+                df_dl_c_export,
+                f"CƠ SỞ {my_campus}",
+                f"Khối lớp: {ca_dl_class} | Giáo viên: {ca_dl_teacher} | Tháng: {ca_dl_month}"
+            )
+            st.download_button(
+                f"📥 Xuất Nhật Ký Cảm Xúc Cơ Sở {my_code} Chuẩn Mẫu TFA (.xlsx)",
+                ca_dl_xlsx,
+                f"Nhat_Ky_Cam_Xuc_{my_code}_{datetime.today().strftime('%Y%m%d')}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="ca_dl_log_download_btn"
             )
 
     # =========================================================================
